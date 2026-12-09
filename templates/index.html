@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ThreatLens | Security Workspace</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='threatlens-mark.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='threatlens.css') }}">
+  <script src="{{ url_for('static', filename='threatlens.js') }}" defer></script>
+</head>
+<body>
+  {% macro icon(name) -%}
+    <svg class="icon" aria-hidden="true" focusable="false"><use href="{{ url_for('static', filename='threatlens-icons.svg') }}#{{ name }}"></use></svg>
+  {%- endmacro %}
+  <a class="skip-link" href="#workspace">Skip to workspace</a>
+  <header class="topbar">
+    <a class="brand" href="#dashboard"><img src="{{ url_for('static', filename='threatlens-mark.svg') }}" alt="" width="28" height="28">ThreatLens</a>
+    <button type="button" id="sidebar-toggle" class="icon-button" aria-controls="workspace-sidebar" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar" hidden>{{ icon('sidebar') }}</button>
+    <span id="current-view" class="current-view">Dashboard</span>
+  </header>
+  <div class="workspace">
+    <aside id="workspace-sidebar" class="sidebar">
+      <nav aria-label="Workspace navigation">
+        <p>Workspace</p>
+        {% for target, glyph, label in [
+          ('dashboard', 'dashboard', 'Dashboard'), ('file-scanner', 'file', 'File Scanner'),
+          ('url-scanner', 'link', 'URL Scanner'), ('qr-scanner', 'qr', 'QR Scanner'),
+          ('hash-lookup', 'hash', 'Hash Lookup'), ('history', 'history', 'History'),
+          ('settings', 'settings', 'Settings')
+        ] %}
+          <a href="#{{ target }}" title="{{ label }}"{% if target == 'dashboard' %} aria-current="page"{% endif %}>{{ icon(glyph) }}<span class="nav-label">{{ label }}</span></a>
+        {% endfor %}
+      </nav>
+    </aside>
+    <main id="workspace" tabindex="-1" data-api="{{ url_for('analyze') }}" data-reputation="{{ url_for('reputation') }}" data-max-bytes="{{ max_file_bytes }}">
+      <div id="dashboard" data-view>
+        <div class="page-heading">
+          <div><h1>Security workspace</h1><p class="workspace-tagline">See beyond the surface.</p></div>
+          <a class="privacy-indicator" href="#settings">{{ icon('settings') }}<span>Local analysis <small>Optional VirusTotal lookups send hashes only.</small></span></a>
+        </div>
+        <section id="dashboard-summary" class="summary-block" aria-labelledby="summary-heading" hidden>
+          <div class="summary-heading"><h2 id="summary-heading">Local history summary</h2><p>Based on up to 20 scans saved in this browser.</p></div>
+          <dl class="dashboard-summary panel">
+            <div><dt>Saved scans</dt><dd id="summary-scans"></dd></div>
+            <div><dt>Medium or high risk</dt><dd id="summary-risk"></dd></div>
+            <div><dt>Tools used</dt><dd id="summary-tools"></dd></div>
+          </dl>
+        </section>
+        <div class="dashboard-grid">
+          <section aria-labelledby="tools-heading">
+            <h2 id="tools-heading">Analysis tools</h2>
+            <div class="analysis-grid">
+              {% for target, glyph, name, description, action in [
+                ('file-scanner', 'file', 'File Scanner', 'Inspect file signatures, hashes, and embedded indicators.', 'Scan a file'),
+                ('url-scanner', 'link', 'URL Scanner', 'Inspect URL structure and phishing indicators locally.', 'Analyze a URL'),
+                ('qr-scanner', 'qr', 'QR Scanner', 'Decode an image and inspect the embedded payload.', 'Decode a QR code'),
+                ('hash-lookup', 'hash', 'Hash Lookup', 'Verify a file digest or check its VirusTotal reputation.', 'Verify a hash')
+              ] %}
+                <a class="analysis-card" href="#{{ target }}">
+                  <span class="analysis-icon">{{ icon(glyph) }}</span>
+                  <h3>{{ name }}</h3>
+                  <p>{{ description }}</p>
+                  <span class="card-action">{{ action }} {{ icon('arrow') }}</span>
+                </a>
+              {% endfor %}
+            </div>
+          </section>
+          <section class="recent-activity" aria-labelledby="recent-heading">
+            <div class="section-heading"><h2 id="recent-heading">Recent activity</h2><a href="#history">View history {{ icon('arrow') }}</a></div>
+            <div class="panel recent-panel">
+              <p id="recent-status" class="muted">No saved scans yet. Run a scan to see its summary here.</p>
+              <ul id="recent-rows" hidden></ul>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div id="file-scanner" data-view hidden>
+      <section id="upload" aria-labelledby="page-title">
+        <div class="page-heading">
+          <div><h1 id="page-title">File Scanner</h1><p>Inspect file signatures, hashes, and suspicious indicators.</p></div>
+          <div class="actions">
+            <button type="button" id="reset" disabled>Reset</button>
+            <button type="button" id="download" disabled>Download JSON</button>
+            <button type="button" id="download-html" disabled>Download HTML</button>
+          </div>
+        </div>
+        <div id="drop-zone" class="drop-zone">
+          <span class="upload-icon">{{ icon('upload') }}</span>
+          <div class="upload-copy"><strong>Drop a file to analyze</strong><p>One file, up to 20 MiB. Analysis starts on selection.</p></div>
+          <button type="button" class="primary" id="browse">Browse files</button>
+          <input type="file" id="file" hidden>
+        </div>
+        <div class="status-line" id="file-feedback">
+          <span class="spinner" id="spinner" hidden aria-hidden="true"></span>
+          <span id="status" role="status">Ready for a file</span>
+          <span id="error" role="alert" hidden></span>
+        </div>
+        <p class="scanner-note muted">Files are analyzed in memory on this machine. Archives are inspected as raw bytes.</p>
+        <nav class="scanner-nav" aria-label="File analysis sections">
+          <a href="#overview">Overview</a>
+          <a href="#findings">Findings</a>
+          <a href="#strings">Strings</a>
+          <a href="#indicators">Indicators</a>
+          <a href="#reputation">Reputation</a>
+        </nav>
+      </section>
+
+      <section id="overview" aria-labelledby="overview-heading">
+        <h2 id="overview-heading">Analysis overview</h2>
+        <div class="overview-grid">
+          <article class="panel">
+            <h3>File details</h3>
+            <dl class="details">
+              <div><dt>Filename</dt><dd id="filename">—</dd></div>
+              <div><dt>Size</dt><dd id="size">—</dd></div>
+              <div><dt>Signature</dt><dd id="signature">—</dd></div>
+              <div><dt>Header bytes</dt><dd id="header">—</dd></div>
+              <div><dt>Extension</dt><dd id="extension">—</dd></div>
+              <div><dt>Expected extensions</dt><dd id="expected">—</dd></div>
+              <div><dt>Extension mismatch</dt><dd id="mismatch">—</dd></div>
+              <div><dt>Deceptive extension</dt><dd id="deceptive">—</dd></div>
+            </dl>
+          </article>
+          <div class="metrics">
+            <article class="panel risk-panel">
+              <h3>Heuristic risk</h3>
+              <div class="metric-body">
+                <div class="metric-heading"><p><strong id="score">—</strong><span> / 100</span></p><span id="severity" class="badge">Awaiting file</span></div>
+                <meter id="risk-meter" min="0" max="100" value="0" aria-label="Heuristic risk score" hidden></meter>
+                <p id="assessment" class="muted">Indicators alone cannot confirm malware or establish that a file is safe.</p>
+              </div>
+            </article>
+            <article class="panel">
+              <h3>Shannon entropy</h3>
+              <div class="metric-body">
+                <div class="metric-heading"><p><strong id="entropy">—</strong><span> bits / byte</span></p></div>
+                <meter id="entropy-meter" min="0" max="8" value="0" aria-label="Shannon entropy in bits per byte" hidden></meter>
+                <div class="scale" aria-hidden="true"><span>0</span><span>4</span><span>8</span></div>
+                <p class="muted">High entropy can also indicate compression or encryption.</p>
+              </div>
+            </article>
+          </div>
+          <article class="panel hashes">
+            <h3>File hashes</h3>
+            <dl class="details">
+              <div><dt>MD5</dt><dd><code id="md5">—</code><button type="button" data-copy="md5" aria-label="Copy MD5" disabled>Copy</button></dd></div>
+              <div><dt>SHA-1</dt><dd><code id="sha1">—</code><button type="button" data-copy="sha1" aria-label="Copy SHA-1" disabled>Copy</button></dd></div>
+              <div><dt>SHA-256</dt><dd><code id="sha256">—</code><button type="button" data-copy="sha256" aria-label="Copy SHA-256" disabled>Copy</button></dd></div>
+            </dl>
+            <p class="copy-status" id="copy-status" role="status"></p>
+          </article>
+        </div>
+      </section>
+
+      <section id="findings" aria-labelledby="findings-heading">
+        <h2 id="findings-heading">Detection findings</h2>
+        <div class="panel">
+          <table aria-label="Heuristic evidence">
+            <thead><tr><th scope="col">Rule</th><th scope="col">Evidence</th><th scope="col" class="points">Points</th></tr></thead>
+            <tbody id="evidence"><tr><td colspan="3" class="muted">Analyze a file to view findings.</td></tr></tbody>
+          </table>
+          <p id="pdf-limitations" class="section-note muted" hidden></p>
+          <div class="recommendations">
+            <h3>Recommendations</h3>
+            <p id="recommendation-empty" class="muted">Available after analysis.</p>
+            <ul id="recommendations" hidden></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="strings" aria-labelledby="strings-heading">
+        <h2 id="strings-heading">Extracted strings</h2>
+        <div class="panel">
+          <div class="table-toolbar">
+            <label for="string-search">Filter strings</label>
+            <input id="string-search" type="search" placeholder="Search ASCII strings" disabled>
+            <span id="string-count" class="muted" aria-live="polite"></span>
+          </div>
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="strings-heading">
+            <table aria-labelledby="strings-heading">
+              <thead><tr><th scope="col" class="index">#</th><th scope="col">Printable ASCII</th></tr></thead>
+              <tbody id="string-rows"><tr><td colspan="2" class="muted">Analyze a file to view strings.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="indicators" aria-labelledby="indicators-heading">
+        <h2 id="indicators-heading">Extracted indicators</h2>
+        <div class="panel">
+          <div class="table-toolbar">
+            <label for="ioc-search">Filter indicators</label>
+            <input id="ioc-search" type="search" placeholder="Search all indicator types" disabled>
+            <label class="type-filter"><span>Type</span><select id="ioc-type" disabled>
+              <option value="all">All types</option><option value="urls">URLs</option>
+              <option value="ips">IP addresses</option><option value="domains">Domains</option><option value="emails">Emails</option>
+            </select></label>
+            <span id="ioc-count" class="muted" aria-live="polite"></span>
+          </div>
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="indicators-heading">
+            <table aria-labelledby="indicators-heading">
+              <thead><tr><th scope="col" class="indicator-type">Type</th><th scope="col">Value</th></tr></thead>
+              <tbody id="ioc-rows"><tr><td colspan="2" class="muted">Analyze a file to view indicators.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section id="reputation" aria-labelledby="reputation-heading">
+        <h2 id="reputation-heading">VirusTotal reputation</h2>
+        <div class="panel">
+          <div class="section-controls">
+            <p class="muted">Optional lookup. Clicking sends the file’s SHA-256 hash to VirusTotal. The file stays local.</p>
+            <button type="button" id="lookup" disabled>Look up hash</button>
+          </div>
+          <p class="section-note muted" id="reputation-status" role="status">Analyze a file to enable lookup.</p>
+          <dl class="details reputation-counts" id="reputation-counts" hidden>
+            <div><dt>Malicious</dt><dd id="vt-malicious"></dd></div>
+            <div><dt>Suspicious</dt><dd id="vt-suspicious"></dd></div>
+            <div><dt>Harmless</dt><dd id="vt-harmless"></dd></div>
+            <div><dt>Undetected</dt><dd id="vt-undetected"></dd></div>
+          </dl>
+        </div>
+      </section>
+      </div>
+      <div id="url-scanner" data-view hidden>
+        <div class="page-heading">
+          <div><h1>URL Scanner</h1><p>Inspect an HTTP or HTTPS URL locally. Only its hostname and risk summary are saved in history.</p></div>
+        </div>
+        <form id="url-form" class="panel url-form" method="post" action="{{ url_for('analyze_url_request') }}">
+          <label for="url-input">URL to analyze</label>
+          <div class="url-controls">
+            <input id="url-input" type="text" inputmode="url" placeholder="https://example.com"
+                   maxlength="{{ max_url_length }}" required autocomplete="off" spellcheck="false">
+            <button type="submit" class="primary" id="url-submit">Analyze URL</button>
+          </div>
+        </form>
+        <div class="status-line" id="url-feedback">
+          <span id="url-status" role="status">Ready for a URL</span>
+          <span id="url-error" role="alert" hidden></span>
+        </div>
+        <div id="url-result" hidden>
+          <section class="overview-grid" aria-label="URL analysis overview">
+            <article class="panel">
+              <h3>Parsed URL components</h3>
+              <dl class="details" id="url-components"></dl>
+            </article>
+            <article class="panel risk-panel">
+              <h3>Heuristic risk</h3>
+              <div class="metric-body">
+                <div class="metric-heading"><p><strong id="url-score"></strong><span> / 100</span></p><span id="url-severity" class="badge"></span></div>
+                <meter id="url-meter" min="0" max="100" aria-label="URL heuristic risk score"></meter>
+                <p id="url-assessment" class="muted"></p>
+              </div>
+            </article>
+          </section>
+          <section aria-labelledby="url-findings-heading">
+            <h2 id="url-findings-heading">Triggered findings</h2>
+            <div class="panel">
+              <table aria-labelledby="url-findings-heading">
+                <thead><tr><th scope="col">Evidence</th><th scope="col" class="points">Points</th></tr></thead>
+                <tbody id="url-findings"></tbody>
+              </table>
+              <div class="recommendations">
+                <h3>Recommended actions</h3>
+                <ul id="url-recommendations"></ul>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div id="qr-scanner" data-view hidden data-api="{{ url_for('analyze_qr_request') }}" data-max-bytes="{{ max_qr_bytes }}">
+        <div class="page-heading">
+          <div><h1>QR Scanner</h1><p>Decode an image locally. Scan history excludes the image and decoded content.</p></div>
+        </div>
+        <div id="qr-drop-zone" class="drop-zone">
+          <span class="upload-icon">{{ icon('upload') }}</span>
+          <div class="upload-copy"><strong>Drop a QR image to analyze</strong>
+            <p>One PNG, JPEG, or WebP. Up to 8 MiB, 4096 pixels per side, and 12 megapixels.</p>
+          </div>
+          <button type="button" class="primary" id="qr-browse">Browse images</button>
+          <input type="file" id="qr-file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+        <div class="status-line" id="qr-feedback">
+          <span id="qr-status" role="status">Ready for an image</span><span id="qr-error" role="alert" hidden></span>
+        </div>
+        <div id="qr-result" hidden>
+          <section class="panel" aria-labelledby="qr-content-heading">
+            <h3 id="qr-content-heading">Decoded content</h3>
+            <dl class="details">
+              <div><dt>Content type</dt><dd id="qr-type"></dd></div>
+              <div><dt>Payload</dt><dd id="qr-content"></dd></div>
+              <div id="qr-destination" hidden><dt>URL hostname</dt><dd id="qr-hostname"></dd></div>
+            </dl>
+            <div class="metric-body risk-panel" id="qr-risk" hidden>
+              <h3>URL heuristic risk</h3>
+              <div class="metric-heading"><p><strong id="qr-score"></strong><span> / 100</span></p><span id="qr-severity" class="badge"></span></div>
+              <meter id="qr-meter" min="0" max="100" aria-label="Decoded URL heuristic risk score"></meter>
+              <p id="qr-assessment" class="muted"></p>
+            </div>
+          </section>
+          <section aria-labelledby="qr-findings-heading">
+            <h2 id="qr-findings-heading">Triggered findings</h2>
+            <div class="panel">
+              <table aria-labelledby="qr-findings-heading">
+                <thead><tr><th scope="col">Evidence</th><th scope="col" class="points">Points</th></tr></thead>
+                <tbody id="qr-findings"></tbody>
+              </table>
+              <div class="recommendations">
+                <h3>Recommended actions</h3>
+                <ul id="qr-recommendations"></ul>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div id="hash-lookup" data-view hidden>
+        <div class="page-heading"><div><h1>Hash Lookup</h1><p>Calculate file hashes locally or check a hash with VirusTotal.</p></div></div>
+        <section class="panel url-form">
+          <h2>Local hashing and verification</h2>
+          <form id="hash-file-form" method="post" action="{{ url_for('hash_file') }}">
+            <label for="hash-file">File to hash</label>
+            <input id="hash-file" type="file" required>
+            <label for="hash-expected">Expected hash (optional)</label>
+            <div class="url-controls">
+              <input id="hash-expected" type="text" maxlength="80" placeholder="MD5, SHA-1, or SHA-256" spellcheck="false">
+              <button class="primary" type="submit">Calculate hashes</button>
+            </div>
+          </form>
+          <p id="hash-file-status" class="status-line" role="status"></p>
+          <dl id="hash-values" class="details" hidden>
+            <div><dt>MD5</dt><dd id="hash-md5"></dd></div>
+            <div><dt>SHA-1</dt><dd id="hash-sha1"></dd></div>
+            <div><dt>SHA-256</dt><dd id="hash-sha256"></dd></div>
+          </dl>
+        </section>
+        <section class="panel url-form">
+          <h2>VirusTotal reputation</h2>
+          <form id="hash-reputation-form" method="post" action="{{ url_for('reputation') }}">
+            <label for="hash-digest">Hash to look up</label>
+            <div class="url-controls">
+              <input id="hash-digest" type="text" maxlength="80" required aria-describedby="hash-algorithm"
+                     placeholder="MD5, SHA-1, or SHA-256" spellcheck="false">
+              <button class="primary" type="submit">Look up on VirusTotal</button>
+            </div>
+            <p id="hash-algorithm" class="muted" aria-live="polite"></p>
+          </form>
+          <p id="hash-reputation-status" class="status-line" role="status"></p>
+          <dl id="hash-counts" class="details reputation-counts" hidden>
+            <div><dt>Malicious</dt><dd id="hash-vt-malicious"></dd></div>
+            <div><dt>Suspicious</dt><dd id="hash-vt-suspicious"></dd></div>
+            <div><dt>Harmless</dt><dd id="hash-vt-harmless"></dd></div>
+            <div><dt>Undetected</dt><dd id="hash-vt-undetected"></dd></div>
+          </dl>
+        </section>
+      </div>
+      <section id="history" data-view aria-labelledby="history-heading" hidden>
+        <div class="page-heading"><h1 id="history-heading">Local scan history</h1></div>
+        <div class="panel">
+          <div class="section-controls">
+            <p class="muted" id="history-status" role="status">Last 20 scan summaries stored in this browser.</p>
+            <button type="button" id="clear-history" disabled>Clear all history</button>
+          </div>
+          <div class="table-toolbar">
+            <label for="history-search">Search history</label>
+            <input id="history-search" type="search" placeholder="Scan name or SHA-256">
+            <label class="type-filter">Scan type
+              <select id="history-type">
+                <option value="all">All types</option><option value="file">File</option>
+                <option value="url">URL</option><option value="qr">QR</option><option value="hash">Hash</option>
+              </select>
+            </label>
+            <label class="type-filter">Risk
+              <select id="history-risk">
+                <option value="all">All risks</option><option value="low">Low</option>
+                <option value="medium">Medium</option><option value="high">High</option>
+                <option value="unscored">Unscored</option>
+              </select>
+            </label>
+          </div>
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="history-heading">
+            <table aria-labelledby="history-heading" class="history-table">
+              <thead><tr><th scope="col">Scan</th><th scope="col">SHA-256</th><th scope="col">Scanned</th><th scope="col">Type</th><th scope="col" class="points">Risk</th><th scope="col">Actions</th></tr></thead>
+              <tbody id="history-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <div id="settings" data-view hidden>
+        <div class="page-heading"><h1>Settings</h1></div>
+        <section class="panel" aria-labelledby="settings-vt-heading">
+          <h3 id="settings-vt-heading">VirusTotal</h3>
+          <dl class="details settings-status" data-configured="{{ 'true' if virustotal_configured else 'false' }}">
+            <div><dt>API key status</dt><dd>{{ "Configured" if virustotal_configured else "Not configured" }}</dd></div>
+          </dl>
+          <p class="section-note muted">This shows whether an API key is set on the server. A lookup checks whether VirusTotal accepts it.</p>
+        </section>
+        <section class="panel" aria-labelledby="settings-privacy-heading">
+          <h3 id="settings-privacy-heading">Privacy</h3>
+          <div class="privacy-copy">
+            <p>File analysis, URL inspection, QR decoding, and file hashing run on this ThreatLens server. Scanning does not visit submitted or decoded URLs.</p>
+            <p>This browser stores the last 20 scan summaries, including timestamps, scan labels, and available scores or file hashes. URL history keeps the hostname. QR history keeps a generic scan label. URL credentials, paths, queries, fragments, and QR payloads are excluded from scan history.</p>
+            <p>VirusTotal lookups are optional and send only the selected hash for reputation checking. Uploaded files and QR images stay with ThreatLens.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
