@@ -72,7 +72,22 @@ python3.14 -m venv .venv
 
 Open [http://127.0.0.1:5000](http://127.0.0.1:5000). The commands use the virtual environment’s interpreter directly, so shell activation is optional. The server is intended for local use.
 
-### Optional VirusTotal setup
+### Deploy to Render
+
+In Render, create a Blueprint from the repository and review `render.yaml` before deploying. It defines a free Python web service and uses `/api/health` for health checks. [Render Blueprint reference](https://render.com/docs/blueprint-spec)
+
+| Setting | Value |
+| --- | --- |
+| Build command | `python -m pip install --only-binary=:all: -r requirements-render.txt` |
+| Start command | `gunicorn --config gunicorn.conf.py app:app` |
+| Blueprint environment | `PYTHON_VERSION=3.14.10`, `THREATLENS_HOSTED=1` |
+| Render-provided environment | `PORT`, `RENDER_EXTERNAL_HOSTNAME` |
+
+Use the Render-provided HTTPS hostname. The application accepts that hostname and loopback hosts. Gunicorn uses one synchronous worker, a 25-second worker timeout, bounded request headers and connection backlog, and periodic worker recycling. Flask debug mode is disabled. Hosted scans share a budget of 30 POST requests per minute per worker, with a `429` response and `Retry-After` when exhausted. File scanning and hashing accept up to 4 MiB; QR decoding accepts up to 2 MiB, 2048 pixels per side, and 4 megapixels.
+
+Hosted analysis sends submitted data to the remote ThreatLens server for in-memory processing. Do not upload confidential files or submit sensitive URLs or hashes. VirusTotal lookups are disabled in hosted mode, so the hosted service requires no API key. The in-memory rate limit resets on worker restart and is shared by all visitors. A busy worker can delay health checks, and the limit does not replace edge-level abuse protection.
+
+### Optional VirusTotal setup for local use
 
 Set `VIRUSTOTAL_API_KEY` in the shell that will start Flask. Enter the value at the prompt, then start or restart the application from that shell. Settings indicates whether a key is present. A lookup checks whether VirusTotal accepts it.
 

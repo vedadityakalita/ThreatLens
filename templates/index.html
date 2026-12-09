@@ -32,11 +32,14 @@
         {% endfor %}
       </nav>
     </aside>
-    <main id="workspace" tabindex="-1" data-api="{{ url_for('analyze') }}" data-reputation="{{ url_for('reputation') }}" data-max-bytes="{{ max_file_bytes }}">
+    <main id="workspace" tabindex="-1" data-api="{{ url_for('analyze') }}" data-reputation="{{ url_for('reputation') }}" data-max-bytes="{{ max_file_bytes }}" data-hosted="{{ 'true' if hosted else 'false' }}">
+      {% if hosted %}
+      <p class="section-note panel">Hosted analysis runs on this remote server. Do not upload confidential files or enter sensitive URLs or hashes.</p>
+      {% endif %}
       <div id="dashboard" data-view>
         <div class="page-heading">
           <div><h1>Security workspace</h1><p class="workspace-tagline">See beyond the surface.</p></div>
-          <a class="privacy-indicator" href="#settings">{{ icon('settings') }}<span>Local analysis <small>Optional VirusTotal lookups send hashes only.</small></span></a>
+          <a class="privacy-indicator" href="#settings">{{ icon('settings') }}<span>{{ "Hosted analysis" if hosted else "Local analysis" }} <small>{{ "VirusTotal lookups are disabled." if hosted else "Optional VirusTotal lookups send hashes only." }}</small></span></a>
         </div>
         <section id="dashboard-summary" class="summary-block" aria-labelledby="summary-heading" hidden>
           <div class="summary-heading"><h2 id="summary-heading">Local history summary</h2><p>Based on up to 20 scans saved in this browser.</p></div>
@@ -52,9 +55,9 @@
             <div class="analysis-grid">
               {% for target, glyph, name, description, action in [
                 ('file-scanner', 'file', 'File Scanner', 'Inspect file signatures, hashes, and embedded indicators.', 'Scan a file'),
-                ('url-scanner', 'link', 'URL Scanner', 'Inspect URL structure and phishing indicators locally.', 'Analyze a URL'),
+                ('url-scanner', 'link', 'URL Scanner', 'Inspect URL structure and phishing indicators without visiting the site.', 'Analyze a URL'),
                 ('qr-scanner', 'qr', 'QR Scanner', 'Decode an image and inspect the embedded payload.', 'Decode a QR code'),
-                ('hash-lookup', 'hash', 'Hash Lookup', 'Verify a file digest or check its VirusTotal reputation.', 'Verify a hash')
+                ('hash-lookup', 'hash', 'Hash Lookup', 'Calculate and verify file hashes.' if hosted else 'Verify a file digest or check its VirusTotal reputation.', 'Verify a hash')
               ] %}
                 <a class="analysis-card" href="#{{ target }}">
                   <span class="analysis-icon">{{ icon(glyph) }}</span>
@@ -86,7 +89,7 @@
         </div>
         <div id="drop-zone" class="drop-zone">
           <span class="upload-icon">{{ icon('upload') }}</span>
-          <div class="upload-copy"><strong>Drop a file to analyze</strong><p>One file, up to 20 MiB. Analysis starts on selection.</p></div>
+          <div class="upload-copy"><strong>Drop a file to analyze</strong><p>One file, up to {{ max_file_bytes // (1024 * 1024) }} MiB. Analysis starts on selection.</p></div>
           <button type="button" class="primary" id="browse">Browse files</button>
           <input type="file" id="file" hidden>
         </div>
@@ -95,7 +98,7 @@
           <span id="status" role="status">Ready for a file</span>
           <span id="error" role="alert" hidden></span>
         </div>
-        <p class="scanner-note muted">Files are analyzed in memory on this machine. Archives are inspected as raw bytes.</p>
+        <p class="scanner-note muted">Files are analyzed in memory on {{ "the hosted server" if hosted else "this machine" }}. Archives are inspected as raw bytes.</p>
         <nav class="scanner-nav" aria-label="File analysis sections">
           <a href="#overview">Overview</a>
           <a href="#findings">Findings</a>
@@ -209,10 +212,10 @@
         <h2 id="reputation-heading">VirusTotal reputation</h2>
         <div class="panel">
           <div class="section-controls">
-            <p class="muted">Optional lookup. Clicking sends the file’s SHA-256 hash to VirusTotal. The file stays local.</p>
+            <p class="muted">{{ "VirusTotal lookups are disabled on this hosted instance." if hosted else "Optional lookup. Clicking sends the file’s SHA-256 hash to VirusTotal. The file stays local." }}</p>
             <button type="button" id="lookup" disabled>Look up hash</button>
           </div>
-          <p class="section-note muted" id="reputation-status" role="status">Analyze a file to enable lookup.</p>
+          <p class="section-note muted" id="reputation-status" role="status">{{ "Lookups unavailable in hosted mode." if hosted else "Analyze a file to enable lookup." }}</p>
           <dl class="details reputation-counts" id="reputation-counts" hidden>
             <div><dt>Malicious</dt><dd id="vt-malicious"></dd></div>
             <div><dt>Suspicious</dt><dd id="vt-suspicious"></dd></div>
@@ -224,7 +227,7 @@
       </div>
       <div id="url-scanner" data-view hidden>
         <div class="page-heading">
-          <div><h1>URL Scanner</h1><p>Inspect an HTTP or HTTPS URL locally. Only its hostname and risk summary are saved in history.</p></div>
+          <div><h1>URL Scanner</h1><p>Inspect an HTTP or HTTPS URL without visiting it. Only its hostname and risk summary are saved in history.</p></div>
         </div>
         <form id="url-form" class="panel url-form" method="post" action="{{ url_for('analyze_url_request') }}">
           <label for="url-input">URL to analyze</label>
@@ -270,12 +273,12 @@
       </div>
       <div id="qr-scanner" data-view hidden data-api="{{ url_for('analyze_qr_request') }}" data-max-bytes="{{ max_qr_bytes }}">
         <div class="page-heading">
-          <div><h1>QR Scanner</h1><p>Decode an image locally. Scan history excludes the image and decoded content.</p></div>
+          <div><h1>QR Scanner</h1><p>Decode an image without opening its payload. Scan history excludes the image and decoded content.</p></div>
         </div>
         <div id="qr-drop-zone" class="drop-zone">
           <span class="upload-icon">{{ icon('upload') }}</span>
           <div class="upload-copy"><strong>Drop a QR image to analyze</strong>
-            <p>One PNG, JPEG, or WebP. Up to 8 MiB, 4096 pixels per side, and 12 megapixels.</p>
+            <p>One PNG, JPEG, or WebP. Up to {{ max_qr_bytes // (1024 * 1024) }} MiB, {{ qr_dimension }} pixels per side, and {{ qr_megapixels }} megapixels.</p>
           </div>
           <button type="button" class="primary" id="qr-browse">Browse images</button>
           <input type="file" id="qr-file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -314,7 +317,7 @@
         </div>
       </div>
       <div id="hash-lookup" data-view hidden>
-        <div class="page-heading"><div><h1>Hash Lookup</h1><p>Calculate file hashes locally or check a hash with VirusTotal.</p></div></div>
+        <div class="page-heading"><div><h1>Hash Lookup</h1><p>Calculate and verify file hashes{% if not hosted %}, or check a hash with VirusTotal{% endif %}.</p></div></div>
         <section class="panel url-form">
           <h2>Local hashing and verification</h2>
           <form id="hash-file-form" method="post" action="{{ url_for('hash_file') }}">
@@ -340,11 +343,11 @@
             <div class="url-controls">
               <input id="hash-digest" type="text" maxlength="80" required aria-describedby="hash-algorithm"
                      placeholder="MD5, SHA-1, or SHA-256" spellcheck="false">
-              <button class="primary" type="submit">Look up on VirusTotal</button>
+              <button class="primary" type="submit"{% if hosted %} disabled{% endif %}>Look up on VirusTotal</button>
             </div>
             <p id="hash-algorithm" class="muted" aria-live="polite"></p>
           </form>
-          <p id="hash-reputation-status" class="status-line" role="status"></p>
+          <p id="hash-reputation-status" class="status-line" role="status">{{ "VirusTotal lookups are disabled in hosted mode." if hosted else "" }}</p>
           <dl id="hash-counts" class="details reputation-counts" hidden>
             <div><dt>Malicious</dt><dd id="hash-vt-malicious"></dd></div>
             <div><dt>Suspicious</dt><dd id="hash-vt-suspicious"></dd></div>
@@ -390,16 +393,16 @@
         <section class="panel" aria-labelledby="settings-vt-heading">
           <h3 id="settings-vt-heading">VirusTotal</h3>
           <dl class="details settings-status" data-configured="{{ 'true' if virustotal_configured else 'false' }}">
-            <div><dt>API key status</dt><dd>{{ "Configured" if virustotal_configured else "Not configured" }}</dd></div>
+            <div><dt>Lookup status</dt><dd>{{ "Disabled in hosted mode" if hosted else "Configured" if virustotal_configured else "Not configured" }}</dd></div>
           </dl>
-          <p class="section-note muted">This shows whether an API key is set on the server. A lookup checks whether VirusTotal accepts it.</p>
+          <p class="section-note muted">{{ "This hosted service does not contact VirusTotal." if hosted else "This shows whether an API key is set on the server. A lookup checks whether VirusTotal accepts it." }}</p>
         </section>
         <section class="panel" aria-labelledby="settings-privacy-heading">
           <h3 id="settings-privacy-heading">Privacy</h3>
           <div class="privacy-copy">
             <p>File analysis, URL inspection, QR decoding, and file hashing run on this ThreatLens server. Scanning does not visit submitted or decoded URLs.</p>
             <p>This browser stores the last 20 scan summaries, including timestamps, scan labels, and available scores or file hashes. URL history keeps the hostname. QR history keeps a generic scan label. URL credentials, paths, queries, fragments, and QR payloads are excluded from scan history.</p>
-            <p>VirusTotal lookups are optional and send only the selected hash for reputation checking. Uploaded files and QR images stay with ThreatLens.</p>
+            <p>{{ "Files and images are sent to this hosted server and processed in memory. Avoid uploading confidential material." if hosted else "VirusTotal lookups are optional and send only the selected hash for reputation checking. Uploaded files and QR images stay with ThreatLens." }}</p>
           </div>
         </section>
       </div>

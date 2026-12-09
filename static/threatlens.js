@@ -2,6 +2,7 @@
 
 const byId = (id) => document.getElementById(id);
 const workspace = byId("workspace");
+const hosted = workspace.dataset.hosted === "true";
 const fileInput = byId("file");
 const dropZone = byId("drop-zone");
 const stringSearch = byId("string-search");
@@ -171,9 +172,10 @@ function renderReport() {
   byId("pdf-limitations").hidden = !report?.pdf_limitations;
   renderStrings();
   renderIndicators();
-  byId("lookup").disabled = !report;
+  byId("lookup").disabled = hosted || !report;
   byId("reputation-counts").hidden = true;
-  setText("reputation-status", report ? "Ready for a hash lookup." : "Analyze a file to enable lookup.");
+  setText("reputation-status", hosted ? "Lookups unavailable in hosted mode." :
+    report ? "Ready for a hash lookup." : "Analyze a file to enable lookup.");
 }
 
 function clearAnalysis() {
@@ -198,7 +200,7 @@ async function analyze(files) {
   }
   const file = files[0];
   if (file.size > Number(workspace.dataset.maxBytes)) {
-    showStatus("", "The file exceeds the 20 MiB limit.");
+    showStatus("", "The file exceeds the " + (Number(workspace.dataset.maxBytes) / 1024 ** 2) + " MiB limit.");
     return;
   }
   const controller = new AbortController();
@@ -358,7 +360,7 @@ byId("download-html").addEventListener("click", () => {
 });
 
 byId("lookup").addEventListener("click", async () => {
-  if (!report || reputationRequest) return;
+  if (hosted || !report || reputationRequest) return;
   const controller = new AbortController();
   reputationRequest = controller;
   byId("lookup").disabled = true;
@@ -640,7 +642,7 @@ async function scanQr(files) {
     return;
   }
   if (files[0].size > Number(qrScanner.dataset.maxBytes)) {
-    showQrError("The image exceeds the 8 MiB limit.");
+    showQrError("The image exceeds the " + (Number(qrScanner.dataset.maxBytes) / 1024 ** 2) + " MiB limit.");
     return;
   }
   qrBrowse.disabled = true;
@@ -728,7 +730,9 @@ handleHashForm("hash-file-form", "hash-file-status", "hash-values", async (endpo
   const file = byId("hash-file").files[0];
   const expected = byId("hash-expected").value.trim();
   if (!file) throw new Error("Select a file to hash.");
-  if (file.size > Number(workspace.dataset.maxBytes)) throw new Error("The file exceeds the 20 MiB limit.");
+  if (file.size > Number(workspace.dataset.maxBytes)) {
+    throw new Error("The file exceeds the " + (Number(workspace.dataset.maxBytes) / 1024 ** 2) + " MiB limit.");
+  }
   if (expected && !identifyHash(expected)) throw new Error("Enter a valid expected hash.");
   const form = new FormData();
   form.append("file", file);
@@ -738,7 +742,7 @@ handleHashForm("hash-file-form", "hash-file-status", "hash-values", async (endpo
   if (!response.ok) throw new Error(result.error?.message ?? "Could not calculate hashes.");
   for (const [algorithm, digest] of Object.entries(result.hashes)) setText("hash-" + algorithm, digest);
   byId("hash-values").hidden = false;
-  const message = !result.verification ? "Hashes calculated locally." : result.verification.matches ?
+  const message = !result.verification ? (hosted ? "Hashes calculated on the hosted server." : "Hashes calculated locally.") : result.verification.matches ?
     "The file matches the expected " + identifyHash(expected) + " hash." :
     "The file does not match the expected " + identifyHash(expected) + " hash.";
   saveScanSummary({ kind: "hash", label: "Local file hashing", sha256: result.hashes.sha256, riskScore: null });

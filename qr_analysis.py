@@ -13,17 +13,18 @@ MAX_QR_BYTES = 8 * 1024 * 1024
 MAX_QR_DIMENSION = 4096
 MAX_QR_PIXELS = 12_000_000
 IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
-DIMENSION_ERROR = "Image dimensions exceed 4096 pixels per side or 12 megapixels."
 
 
-def analyze_qr(data):
+def analyze_qr(data, *, max_dimension=MAX_QR_DIMENSION, max_pixels=MAX_QR_PIXELS):
+    dimension_error = (f"Image dimensions exceed {max_dimension} pixels per side "
+                       f"or {max_pixels / 1_000_000:g} megapixels.")
     if len(data) > MAX_QR_BYTES:
         raise ValueError("The image exceeds the 8 MiB limit.")
     try:
         with Image.open(BytesIO(data), formats=IMAGE_FORMATS) as image:
             width, height = image.size
-            if max(width, height) > MAX_QR_DIMENSION or width * height > MAX_QR_PIXELS:
-                raise ValueError(DIMENSION_ERROR)
+            if max(width, height) > max_dimension or width * height > max_pixels:
+                raise ValueError(dimension_error)
             if getattr(image, "is_animated", False):
                 raise ValueError("Upload a still PNG, JPEG, or WebP image.")
             # Composite transparent pixels onto white before decoding.
@@ -35,7 +36,7 @@ def analyze_qr(data):
             else:
                 grayscale = image.convert("L")
     except Image.DecompressionBombError:
-        raise ValueError(DIMENSION_ERROR) from None
+        raise ValueError(dimension_error) from None
     except (UnidentifiedImageError, OSError, SyntaxError):
         raise ValueError("Upload a valid PNG, JPEG, or WebP image.") from None
 

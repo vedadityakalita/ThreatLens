@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: threatlens
+    runtime: python
+    plan: free
+    buildCommand: python -m pip install --only-binary=:all: -r requirements-render.txt
+    startCommand: gunicorn --config gunicorn.conf.py app:app
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.10"
+      - key: THREATLENS_HOSTED
+        value: "1"
