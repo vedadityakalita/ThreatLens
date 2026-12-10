@@ -1,14 +1,21 @@
 import { toAsciiHost, toUnicodeHost, usesMixedScripts } from "./idna.mjs";
 import { cleanIp } from "./indicators.mjs";
 import { AnalysisError } from "./input.mjs";
+import { brandFinding, registrableDomain } from "./url-identity.mjs";
 
 export const MAX_URL_LENGTH = 4096;
 const SUSPICIOUS_WORDS = new Set("account confirm login password recover secure signin unlock update verify wallet".split(" "));
-const RISKY_EXTENSIONS = new Set("apk bat cmd com exe hta js lnk msi ps1 scr vbs".split(" "));
+const RISKY_EXTENSIONS = new Set("apk appimage bat cmd com dll dmg exe hta jar js jse lnk msi msp pkg ps1 scr sh vbe vbs wsf".split(" "));
 const ASCII_LOOKALIKES = new Set("аеорсхуіјѕӏαεικορτυχ");
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const UTF8 = new TextDecoder("utf-8", { ignoreBOM: true });
 const FORMAT_CHARACTER = /\p{Cf}/u;
+const ENCODED_STRUCTURE = /%(?:25)*(?:00|0[ad]|2[ef]|3[af]|40|5c)/i;
+const COMMON_ALTERNATE_PORTS = new Set([8000, 8080, 8443, 8888]);
+
+function hasAuthWords(text) {
+    return text.toLowerCase().match(/[a-z]+/g)?.some(word => SUSPICIOUS_WORDS.has(word)) ?? false;
+}
 
 function validateNumericHost(host) {
     if (!/^(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+)){0,3}$/.test(host)) return false;
@@ -89,67 +96,88 @@ export function analyzeUrl(value) {
     }
     const { scheme, rawHost, decodedHost, host, ip, alternateIp, port, userinfo, username, path, query, fragment } = parsed;
     let { unicodeHost } = parsed;
+    const domain = ip || alternateIp ? null : registrableDomain(host);
 
     const findings = [];
     const flag = (id, points, description) => findings.push({ id, points, description });
     if (ip || alternateIp) {
-        flag("ip_hostname", 15, "The hostname is an IP address or resembles an alternate numeric IP notation.");
-    } else if (host.split(".").length >= 5) {
-        flag("many_subdomains", 10, "The hostname has at least five labels, which can obscure the main domain.");
+        flag("ip_hostname", alternateIp ? 22 : 12, alternateIp
+            ? "An alternate numeric notation disguises the destination IP address."
+            : "The destination is an IP address rather than a domain name.");
+    } else if (domain && host.split(".").length - domain.split(".").length >= 4) {
+        flag("many_subdomains", 8, "Four or more subdomains can make the registrable domain harder to spot.");
     }
 
     const decodedPath = unquote(path);
     const decodedQuery = unquote(query);
-    const hasKeywords = (unicodeHost + " " + decodedPath).toLowerCase().match(/[a-z]+/g)
-        ?.some(word => SUSPICIOUS_WORDS.has(word));
-    if (hasKeywords) flag("suspicious_keywords", 8, "The hostname or path contains account or verification keywords.");
-    if (/https?[:/]|(?:^|\/)www\./iu.test(decodedPath) || /https?:\/\//iu.test(decodedQuery)) {
-        flag("embedded_url", 10, "The path or query contains another URL or a URL-like string.");
+    const accountContext = hasAuthWords(unicodeHost) || hasAuthWords(decodedPath);
+    const brand = brandFinding(host, domain, accountContext);
+    const deceptiveUserinfo = userinfo && username.includes(".") &&
+        /^(?:[\p{L}0-9-]+\.)+[\p{L}]{2,63}\.?$/u.test(username);
+    if (brand) findings.push(brand);
+    if (accountContext) flag("suspicious_keywords", 0,
+        "The hostname or path contains account or verification words, which also appear in legitimate links.");
+
+    const hiddenStructure = FORMAT_CHARACTER.test(decodedPath + decodedQuery + unquote(fragment)) ||
+        ENCODED_STRUCTURE.test(path) || /%(?:25)+(?:2[ef]|3[af]|40|5c)/i.test(query);
+    const embeddedPath = /https?:\/{1,2}|(?:^|\/)www\./iu.test(decodedPath);
+    if (embeddedPath || /https?:\/\//iu.test(decodedQuery)) {
+        flag("embedded_url", embeddedPath && !hiddenStructure ? 8 : 0,
+            "The path or query references another URL. Redirect parameters can be legitimate.");
     }
     if (host.split(".").some(label => label.startsWith("xn--"))) {
-        flag("punycode", 8, "The hostname contains Punycode, which can represent internationalized names.");
+        flag("punycode", 0, "The hostname uses Punycode for an internationalized name.");
     }
     const labels = unicodeHost.split(".");
     const lookalike = labels.some(label => label.length >= 2 &&
         [...label.toLowerCase()].every(char => ASCII_LOOKALIKES.has(char)));
-    if (labels.some(usesMixedScripts) || lookalike || decodedHost.normalize("NFKC") !== decodedHost) {
-        flag("unicode_impersonation", 15, "The hostname mixes writing systems or contains characters resembling another spelling.");
-    }
-    if (alternateIp || rawHost.includes("%") || /%25|%(?:2[ef]|3[a-f]|40|5c)/i.test(path) ||
-        FORMAT_CHARACTER.test(value + decodedPath + decodedQuery)) {
-        flag("obfuscation", 12, "Encoded delimiters, an encoded hostname, or invisible formatting can disguise URL structure.");
-    }
+    const unicodeDisguise = labels.some(usesMixedScripts) || lookalike ||
+        FORMAT_CHARACTER.test(decodedHost) || decodedHost.normalize("NFKC") !== decodedHost;
+    let mappedHostname = false;
     if (/[^\x00-\x7f]/.test(decodedHost)) {
         const originalHost = decodedHost.normalize("NFC").replace(/\.+$/, "");
-        if (originalHost.toLowerCase() !== unicodeHost.toLowerCase()) {
-            flag("hostname_mapping", 12, "Hostname normalization changed the submitted spelling. Verify the original hostname independently.");
-            unicodeHost = originalHost;
-        }
+        mappedHostname = originalHost.toLowerCase() !== unicodeHost.toLowerCase();
+    }
+    const disguisedHostname = brand?.id === "brand_lookalike";
+    if (unicodeDisguise) {
+        flag("unicode_impersonation", disguisedHostname ? 0 : 15,
+            "The hostname mixes writing systems or contains characters resembling another spelling.");
+    }
+    if (mappedHostname) {
+        flag("hostname_mapping", unicodeDisguise || disguisedHostname ? 0 : 8,
+            "Hostname normalization changed the submitted spelling. Verify the destination independently.");
+        unicodeHost = decodedHost.normalize("NFC").replace(/\.+$/, "");
+    }
+    if (hiddenStructure || rawHost.includes("%")) {
+        flag("obfuscation", hiddenStructure || (!alternateIp && !mappedHostname) ? 10 : 0,
+            "Encoded delimiters, an encoded hostname, or invisible formatting can disguise URL structure.");
     }
 
     if (userinfo) {
-        if (hasKeywords && /^(?:[a-z\u0130\u01310-9-]+\.)+[a-z\u0130\u0131]{2,63}$/iu.test(username)) {
-            flag("userinfo", 30, "Domain-like user information can disguise the destination in this account-related URL.");
+        if (deceptiveUserinfo) {
+            flag("userinfo", 30, "The domain-like text before @ is user information. The actual destination follows @.");
         } else {
-            flag("userinfo", 20, "Text before @ is user information. The destination hostname follows @.");
+            flag("userinfo", 15, "Text before @ is user information. The destination hostname follows @.");
         }
     }
     if (port !== null && port !== (scheme === "http" ? 80 : 443)) {
-        flag("unusual_port", 7, "The URL specifies a port other than the default for its scheme.");
+        flag("unusual_port", COMMON_ALTERNATE_PORTS.has(port) ? 0 : 7,
+            "The URL specifies a port other than the default for its scheme.");
     }
     const filename = decodedPath.slice(decodedPath.lastIndexOf("/") + 1).split(";", 1)[0].replace(/[ .]+$/, "");
     const dot = filename.lastIndexOf(".");
     if (dot !== -1 && RISKY_EXTENSIONS.has(filename.slice(dot + 1).toLowerCase())) {
         flag("download_extension", 15, "The path ends in an executable, script, or installer extension.");
     }
-    if (scheme === "http") flag("missing_https", 3, "HTTP does not encrypt the connection.");
+    if (scheme === "http") flag("missing_https", 0, "HTTP does not encrypt the connection.");
 
     const score = Math.min(100, findings.reduce((sum, finding) => sum + finding.points, 0));
     const recommendations = ["Verify the destination hostname independently before opening the link."];
-    if (findings.length) recommendations.push("Avoid entering credentials or downloading files until you trust the source.");
+    if (score) recommendations.push("Avoid entering credentials or downloading files until you trust the source.");
 
     return {
-        components: { scheme, hostname: host, unicode_hostname: unicodeHost, port, userinfo_present: userinfo,
+        components: { scheme, hostname: host, unicode_hostname: unicodeHost, registrable_domain: domain,
+            port, userinfo_present: userinfo,
             path, query, fragment },
         risk: {
             score,

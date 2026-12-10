@@ -16,8 +16,7 @@ temp/
 *.tmp
 *.swp
 *.log
-.env
-.env.*
+.env*
 *.pem
 *.key
 secrets/
@@ -34,4 +33,7 @@ credentials/
 Thumbs.db
 threatlens-report.json
 threatlens-report.html
+threatlens-report (*).json
+threatlens-report (*).html
 /dist/
+.vercel/

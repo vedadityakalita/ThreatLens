@@ -147,6 +147,21 @@ print(json.dumps(results))
         assert.deepEqual(report.iocs, { urls: [], ips: [], emails: [], domains: [] });
     });
 
+    test("keeps valid indicators while rejecting PNG byte noise and incomplete IPv6 tokens", async () => {
+        const png = new Blob([
+            Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
+            "\0r9x2.com\0 domain: service.test \0 IPv6: 2001:db8::oops \0" +
+                " IPv6: [2001:db8::7] \0 https://scan.example/path\0triage@sample.test\0",
+        ]);
+        const { iocs } = await analyzeFile(png, { filename: "sample.png" });
+        assert.deepEqual(iocs, {
+            urls: ["https://scan.example/path"],
+            ips: ["2001:db8::7"],
+            emails: ["triage@sample.test"],
+            domains: ["service.test", "scan.example", "sample.test"],
+        });
+    });
+
     test("rejects malformed files and names in the caller and worker", async () => {
         for (const file of [undefined, "raw bytes", { name: "x", size: 0 }, new Uint8Array([1])]) {
             await assert.rejects(analyzeFile(file), { code: "invalid_file" });

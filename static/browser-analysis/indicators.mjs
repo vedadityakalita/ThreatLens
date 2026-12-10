@@ -239,6 +239,8 @@ export function extractIocs(source, bytes, fileType) {
                 add("domains", email.slice(email.lastIndexOf("@") + 1));
             }
         } else {
+            // The scanner can stop at a non-hex letter in a malformed IPv6-like token.
+            if (kind === "ipv6" && (tokenFlags[bytes[end]] & BEFORE_IPV6)) continue;
             const previous = source[start - 1];
             const next = source[end];
             if (end - start < 3 && !(previous >= " " && previous <= "~") && !(next >= " " && next <= "~")) continue;
@@ -259,8 +261,10 @@ export function extractIocs(source, bytes, fileType) {
                 const dot = domain.lastIndexOf(".");
                 const suffix = domain.slice(dot + 1);
                 const common = COMMON_SUFFIXES.has(suffix);
+                // PNG compressed bytes can contain short, plausible bare domains by chance.
+                const binaryContext = prose || (fileType !== "PNG" && domain.indexOf(".") < dot);
                 if (explicit || (!FILE_SUFFIXES.has(suffix) && (common || dot >= 4) &&
-                                 (!binary || (common && (prose || domain.indexOf(".") < dot))))) {
+                                 (!binary || (common && binaryContext)))) {
                     add("domains", domain);
                 }
             }

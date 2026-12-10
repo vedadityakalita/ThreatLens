@@ -16,6 +16,7 @@ const iocLabels = { urls: "URL", ips: "IP address", domains: "Domain", emails: "
 const engineCategories = ["malicious", "suspicious", "harmless", "undetected"];
 const historyKey = "threatlens.scan-history";
 const hashAlgorithms = { 32: "MD5", 40: "SHA-1", 64: "SHA-256" };
+const sha256Pattern = /^[a-f0-9]{64}$/i;
 const assessmentFallback = byId("assessment").textContent;
 const metadataFields = [
   "filename", "size", "signature", "header", "extension", "expected", "mismatch", "deceptive",
@@ -179,10 +180,16 @@ function renderReport() {
   byId("pdf-limitations").hidden = !report?.pdf_limitations;
   renderStrings();
   renderIndicators();
-  byId("lookup").disabled = browser || hosted || !report;
-  byId("reputation-counts").hidden = true;
-  if (!browser) setText("reputation-status", hosted ? "Lookups unavailable in hosted mode." :
-    report ? "Ready for a hash lookup." : "Analyze a file to enable lookup.");
+  if (browser) {
+    const actionable = sha256Pattern.test(report?.hashes.sha256);
+    byId("file-vt").hidden = !actionable;
+    byId("reputation-status").hidden = actionable;
+  } else {
+    byId("lookup").disabled = hosted || !report;
+    byId("reputation-counts").hidden = true;
+    setText("reputation-status", hosted ? "Lookups unavailable in hosted mode." :
+      report ? "Ready for a hash lookup." : "Analyze a file to enable lookup.");
+  }
 }
 
 function clearAnalysis() {
@@ -357,7 +364,19 @@ byId("download-html").addEventListener("click", () => {
   if (report) downloadBlob(buildHtmlReport(report), "text/html;charset=utf-8", "threatlens-report.html");
 });
 
-byId("lookup").addEventListener("click", async () => {
+function openReputationReport(event, digest) {
+  if (!event.isTrusted || event.currentTarget.hidden || !sha256Pattern.test(digest)) return;
+  window.open("https://www.virustotal.com/gui/file/" + digest.toLowerCase() + "/detection",
+    "_blank", "noopener,noreferrer");
+}
+
+byId("file-vt")?.addEventListener("click", event => openReputationReport(event, report?.hashes.sha256));
+byId("hash-vt")?.addEventListener("click", event => {
+  if (byId("hash-values").hidden) return;
+  openReputationReport(event, byId("hash-sha256").textContent);
+});
+
+byId("lookup")?.addEventListener("click", async () => {
   if (!lookupReputation || hosted || !report || reputationRequest) return;
   const controller = new AbortController();
   reputationRequest = controller;
@@ -536,6 +555,7 @@ function renderUrlReport({ components, risk }) {
   const fields = [
     ["Scheme", components.scheme], ["Hostname", components.hostname],
     ["Unicode hostname", components.unicode_hostname === components.hostname ? null : components.unicode_hostname],
+    ["Registrable domain", browser ? components.registrable_domain ?? "—" : null],
     ["Port", components.port ?? "Default"],
     ["User information", components.userinfo_present ? "Present (hidden)" : "None"],
     ["Path", components.path || "—"], ["Query", components.query || "—"],
@@ -568,7 +588,7 @@ function renderScanRisk(prefix, risk) {
 function renderScanFindings(prefix, findings, risk, actions) {
   const rows = findings.map((description) => [description, "—"]);
   for (const { description, points } of risk?.findings ?? []) {
-    rows.push([description, "+" + points]);
+    rows.push([description, points ? "+" + points : "Info"]);
   }
   renderTable(prefix + "-findings", rows, ["", "points technical"],
     risk ? "No heuristic rules matched." : "No additional findings.");
@@ -717,6 +737,7 @@ function handleHashForm(formId, statusId, resultId, run, cancel) {
     const feedback = byId(statusId);
     feedback.dataset.state = "working";
     byId(resultId).hidden = true;
+    if (cancel) byId("hash-vt").hidden = true;
     setText(statusId, cancel ? "Calculating file hashes…" : "Working…");
     try {
       setText(statusId, await run(controller.signal));
@@ -737,6 +758,12 @@ function handleHashForm(formId, statusId, resultId, run, cancel) {
   });
 }
 
+if (browser) byId("hash-file").addEventListener("change", () => {
+  byId("hash-values").hidden = byId("hash-vt").hidden = true;
+  byId("hash-file-status").removeAttribute("data-state");
+  setText("hash-file-status", "");
+});
+
 handleHashForm("hash-file-form", "hash-file-status", "hash-values", async (signal) => {
   const file = byId("hash-file").files[0];
   const expected = byId("hash-expected").value.trim().toLowerCase();
@@ -748,6 +775,7 @@ handleHashForm("hash-file-form", "hash-file-status", "hash-values", async (signa
   const result = await hashFile(file, { expected, signal });
   for (const [algorithm, digest] of Object.entries(result.hashes)) setText("hash-" + algorithm, digest);
   byId("hash-values").hidden = false;
+  if (browser) byId("hash-vt").hidden = !sha256Pattern.test(result.hashes.sha256);
   const message = !result.verification ? (hosted ? "Hashes calculated on the hosted server." : "Hashes calculated locally.") : result.verification.matches ?
     "The file matches the expected " + identifyHash(expected) + " hash." :
     "The file does not match the expected " + identifyHash(expected) + " hash.";

@@ -13,7 +13,8 @@ BROWSER_ASSETS = (
     "analysis-client.mjs", "analyzer.mjs", "file-analysis.mjs", "file-worker.mjs",
     "hashes.mjs", "idna-data.mjs", "idna.mjs", "indicators.mjs", "input.mjs",
     "qr-analysis.mjs", "qr-image.mjs", "qr-payload.mjs", "qr-worker.mjs", "rules.mjs",
-    "url-analysis.mjs", "workspace.mjs", "UNICODE-LICENSE.txt",
+    "url-analysis.mjs", "url-identity.mjs", "workspace.mjs", "UNICODE-LICENSE.txt",
+    "vendor/public-suffix-list/rules.mjs", "vendor/public-suffix-list/LICENSE.txt",
 )
 QR_READER = "browser-analysis/vendor/zxing-wasm-3.1.8"
 QR_ASSETS = (

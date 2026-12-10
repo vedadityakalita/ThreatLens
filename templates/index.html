@@ -98,7 +98,7 @@
           <span id="status" role="status">Ready for a file</span>
           <span id="error" role="alert" hidden></span>
         </div>
-        <p class="scanner-note muted">Files are analyzed in memory {{ "in your browser" if browser else "on the hosted server" if hosted else "on this machine" }}. Archives are inspected as raw bytes.</p>
+        <p class="scanner-note muted">Files are analyzed in memory {{ "in your browser" if browser else "on the hosted server" if hosted else "on this machine" }}. Archives are inspected as raw bytes.{% if browser %} Compressed, encrypted, or embedded content may be missed.{% endif %}</p>
         <nav class="scanner-nav" aria-label="File analysis sections">
           <a href="#overview">Overview</a>
           <a href="#findings">Findings</a>
@@ -158,6 +158,7 @@
       <section id="findings" aria-labelledby="findings-heading">
         <h2 id="findings-heading">Detection findings</h2>
         <div class="panel">
+          {% if browser %}<p class="section-note muted">ThreatLens uses custom pattern rules. It does not run YARA or execute files.</p>{% endif %}
           <table aria-label="Heuristic evidence">
             <thead><tr><th scope="col">Rule</th><th scope="col">Evidence</th><th scope="col" class="points">Points</th></tr></thead>
             <tbody id="evidence"><tr><td colspan="3" class="muted">Analyze a file to view findings.</td></tr></tbody>
@@ -211,17 +212,25 @@
       <section id="reputation" aria-labelledby="reputation-heading">
         <h2 id="reputation-heading">VirusTotal reputation</h2>
         <div class="panel">
+          {% if browser %}
           <div class="section-controls">
-            <p class="muted">{{ "VirusTotal is available in the local Python edition." if browser else "VirusTotal lookups are disabled on this hosted instance." if hosted else "Optional lookup. Clicking sends the file’s SHA-256 hash to VirusTotal. The file stays local." }}</p>
+            <p class="muted" id="file-vt-disclosure">Opening VirusTotal shares the calculated SHA-256 in a new tab. The file stays on your device. The external report is separate from the ThreatLens score.</p>
+            <button type="button" id="file-vt" aria-describedby="file-vt-disclosure" hidden>View on VirusTotal</button>
+          </div>
+          <p class="section-note muted" id="reputation-status" role="status">Analyze a file to calculate its SHA-256.</p>
+          {% else %}
+          <div class="section-controls">
+            <p class="muted">{{ "VirusTotal lookups are disabled on this hosted instance." if hosted else "Optional lookup. Clicking sends the file’s SHA-256 hash to VirusTotal. The file stays local." }}</p>
             <button type="button" id="lookup" disabled>Look up hash</button>
           </div>
-          <p class="section-note muted" id="reputation-status" role="status">{{ "Lookups are disabled in the browser edition." if browser else "Lookups unavailable in hosted mode." if hosted else "Analyze a file to enable lookup." }}</p>
+          <p class="section-note muted" id="reputation-status" role="status">{{ "Lookups unavailable in hosted mode." if hosted else "Analyze a file to enable lookup." }}</p>
           <dl class="details reputation-counts" id="reputation-counts" hidden>
             <div><dt>Malicious</dt><dd id="vt-malicious"></dd></div>
             <div><dt>Suspicious</dt><dd id="vt-suspicious"></dd></div>
             <div><dt>Harmless</dt><dd id="vt-harmless"></dd></div>
             <div><dt>Undetected</dt><dd id="vt-undetected"></dd></div>
           </dl>
+          {% endif %}
         </div>
       </section>
       </div>
@@ -342,7 +351,8 @@
         <section class="panel url-form">
           <h2>VirusTotal reputation</h2>
           {% if browser %}
-          <p class="muted">Lookups are disabled in the browser edition. VirusTotal is available in the local Python edition.</p>
+          <p class="muted" id="hash-vt-disclosure">Opening VirusTotal shares the calculated SHA-256 in a new tab. The file and any hash entered for comparison stay on your device.</p>
+          <button type="button" id="hash-vt" aria-describedby="hash-vt-disclosure" hidden>View on VirusTotal</button>
           {% else %}
           <form id="hash-reputation-form" method="post" action="{{ url_for('reputation') }}">
             <label for="hash-digest">Hash to look up</label>
@@ -400,16 +410,16 @@
         <section class="panel" aria-labelledby="settings-vt-heading">
           <h3 id="settings-vt-heading">VirusTotal</h3>
           <dl class="details settings-status" data-configured="{{ 'true' if virustotal_configured else 'false' }}">
-            <div><dt>Lookup status</dt><dd>{{ "Disabled in the browser edition" if browser else "Disabled in hosted mode" if hosted else "Configured" if virustotal_configured else "Not configured" }}</dd></div>
+            <div><dt>Lookup status</dt><dd>{{ "External report by SHA-256" if browser else "Disabled in hosted mode" if hosted else "Configured" if virustotal_configured else "Not configured" }}</dd></div>
           </dl>
-          <p class="section-note muted">{{ "VirusTotal is available in the local Python edition." if browser else "This hosted service does not contact VirusTotal." if hosted else "This shows whether an API key is set on the server. A lookup checks whether VirusTotal accepts it." }}</p>
+          <p class="section-note muted">{{ "File Scanner and Hash Lookup can open an external report when you choose. ThreatLens never requests an API key in this edition." if browser else "This hosted service does not contact VirusTotal." if hosted else "This shows whether an API key is set on the server. A lookup checks whether VirusTotal accepts it." }}</p>
         </section>
         <section class="panel" aria-labelledby="settings-privacy-heading">
           <h3 id="settings-privacy-heading">Privacy</h3>
           <div class="privacy-copy">
             <p>File analysis, URL inspection, QR decoding, and file hashing run {{ "in your browser on this device" if browser else "on this ThreatLens server" }}. Scanning does not visit submitted or decoded URLs.</p>
             <p>This browser stores the last 20 scan summaries, including timestamps, scan labels, and available scores or file hashes. URL history keeps the hostname. QR history keeps a generic scan label. URL credentials, paths, queries, fragments, and QR payloads are excluded from scan history.</p>
-            <p>{{ "The browser edition keeps submitted files, images, URLs, and hashes on your device. Report downloads are generated in your browser and can contain details from the selected file." if browser else "Files and images are sent to this hosted server and processed in memory. Avoid uploading confidential material." if hosted else "VirusTotal lookups are optional and send only the selected hash for reputation checking. Uploaded files and QR images stay with ThreatLens." }}</p>
+            <p>{{ "Analysis keeps submitted files, images, URLs, and hashes on your device. Choosing View on VirusTotal shares only the calculated SHA-256 with that service. Report downloads are generated in your browser and can contain details from the selected file." if browser else "Files and images are sent to this hosted server and processed in memory. Avoid uploading confidential material." if hosted else "VirusTotal lookups are optional and send only the selected hash for reputation checking. Uploaded files and QR images stay with ThreatLens." }}</p>
           </div>
         </section>
       </div>

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { analyzeUrl, MAX_URL_LENGTH } from "../static/browser-analysis/url-analysis.mjs";
 import { analyzeQrPayload } from "../static/browser-analysis/qr-payload.mjs";
 
-test("URL report and validation parity with Python", () => {
+test("URL parsing, redaction, and validation parity with Python", () => {
     const root = "https://example.test/";
     const inputs = [
         "https://example.test/about",
@@ -74,10 +74,55 @@ test("URL report and validation parity with Python", () => {
             }, fixture);
         } else {
             const report = analyzeUrl(value);
-            assert.deepEqual(report, expected[index].report, fixture);
+            const { registrable_domain, ...parsed } = report.components;
+            assert.deepEqual(parsed, expected[index].report.components, fixture);
             assert.ok(!JSON.stringify(report).includes("test-only-secret"));
         }
     }
+});
+
+test("registrable domains respect public, private, wildcard and exception rules", () => {
+    for (const [host, domain] of [
+        ["accounts.google.co.uk", "google.co.uk"], ["paypal.com.owner.github.io", "owner.github.io"],
+        ["a.b.ck", "a.b.ck"], ["www.ck", "www.ck"], ["b.ck", null],
+        ["eu.tenant.appspot.com", "tenant.appspot.com"], ["192.0.2.20", null],
+    ]) assert.equal(analyzeUrl("https://" + host).components.registrable_domain, domain, host);
+});
+
+test("common legitimate URL patterns add no risk", () => {
+    for (const url of [
+        "http://example.test/about", "https://www.paypal.com/signin",
+        "https://accounts.google.co.uk/login", "https://login.microsoftonline.com/account",
+        "https://bücher.example/login", "https://example.test:8443/login?next=https%3A%2F%2Fexample.test",
+        "https://docs.example.test/paypal/tutorial",
+    ]) assert.equal(analyzeUrl(url).risk.score, 0, url);
+});
+
+test("independent indicators flag deceptive destinations without counting Unicode twice", () => {
+    const cases = [
+        ["https://paypal.com.owner.github.io/login", "brand_domain_mismatch", 32],
+        ["https://paypal-verify.example.test", "brand_domain_mismatch", 24],
+        ["https://payapl.example/login", "brand_lookalike", 26],
+        ["https://paypa1.example/", "brand_lookalike", 26],
+        ["https://\u0440\u0430ypal.example/", "brand_lookalike", 26],
+        ["https://example.test:secret@192.0.2.10:4444/download.exe", "userinfo", 64],
+        ["https://0xc000020a", "ip_hostname", 22],
+        ["https://example.test/download%2eexe?next=https%3A%2F%2Fexample.test", "download_extension", 25],
+        ["https://example.test/?next=%252F%252Fexample.test", "obfuscation", 10],
+        ["https://a.b.c.d.example.co.uk/", "many_subdomains", 8],
+    ];
+    for (const [url, id, score] of cases) {
+        const report = analyzeUrl(url);
+        assert.ok(report.risk.findings.some(finding => finding.id === id && finding.points > 0), url);
+        assert.equal(report.risk.score, score, url);
+        assert.ok(!JSON.stringify(report).includes(":secret@"), url);
+    }
+    const lookalike = analyzeUrl("https://\u0440\u0430ypal.example/");
+    assert.ok(lookalike.risk.findings.some(({ id, points }) => id === "punycode" && points === 0));
+    const qr = analyzeQrPayload({
+        text: "https://paypal.com.owner.github.io/login", bytes: Uint8Array.of(1), contentType: "Text",
+    });
+    assert.equal(qr.url_analysis.risk.score, 32);
 });
 
 test("QR reader output with an empty payload produces a structured error", () => {

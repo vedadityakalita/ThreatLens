@@ -30,6 +30,10 @@ function select(id, file) {
 async function smoke() {
   await waitFor(() => !element("sidebar-toggle").hidden, "Workspace did not initialize");
   const violations = [];
+  const openings = [];
+  const openWindow = window.open;
+  window.open = (...args) => openings.push(args);
+  check(element("file-vt").hidden && element("hash-vt").hidden, "VirusTotal was available without a digest");
   document.addEventListener("securitypolicyviolation", event => {
     violations.push([event.violatedDirective, event.sourceFile, event.lineNumber].join(" "));
   });
@@ -49,7 +53,10 @@ async function smoke() {
   await waitFor(() => !element("download").disabled, "20 MiB file failed: " + text("error"));
   select("file", sample);
   await waitFor(() => !element("download").disabled && text("filename") === sampleName, "File retry failed");
-  check(element("lookup").disabled, "Browser reputation lookup was enabled");
+  check(!element("file-vt").hidden && text("file-vt-disclosure").includes("shares the calculated SHA-256"),
+    "File Scanner did not disclose the VirusTotal handoff");
+  element("file-vt").click();
+  check(openings.length === 0, "A synthetic click opened VirusTotal");
 
   const blobs = [];
   const createObjectURL = URL.createObjectURL;
@@ -112,9 +119,15 @@ async function smoke() {
     await waitFor(() => !element("hash-values").hidden, "Hash calculation failed");
     check(text("hash-" + name) === digest && /matches the expected/.test(text("hash-file-status")), "Wrong " + name);
   }
+  check(!element("hash-vt").hidden, "Hash Lookup did not offer VirusTotal");
+  element("hash-vt").click();
+  check(openings.length === 0, "Hash Lookup opened a tab without a trusted action");
   element("hash-expected").value = "0".repeat(64);
   hashForm.requestSubmit();
   await waitFor(() => /does not match/.test(text("hash-file-status")), "Hash mismatch was not reported");
+  select("hash-file", largeFile);
+  check(element("hash-vt").hidden && element("hash-values").hidden, "A new file left the old hash actionable");
+  window.open = openWindow;
 
   await openView("history");
   const history = localStorage.getItem("threatlens.scan-history");
@@ -122,7 +135,8 @@ async function smoke() {
   check(history.includes("scan.example") && !element("dashboard-summary").hidden, "History did not update");
   await openView("settings");
   check(text("settings").includes("in your browser on this device") &&
-    text("settings").includes("local Python edition"), "Settings did not explain browser privacy or reputation");
+    text("settings").includes("Choosing View on VirusTotal shares only the calculated SHA-256"),
+    "Settings did not explain browser privacy or reputation");
   check(violations.length === 0, "Workspace triggered CSP violations: " + violations.join(", "));
   check(performance.getEntriesByType("resource").every(entry => new URL(entry.name).origin === location.origin),
     "Detected an external resource request");

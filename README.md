@@ -1,8 +1,10 @@
-# ThreatLens
+# ThreatLens v1.0
 
 **See beyond the surface.**
 
-ThreatLens is a local workspace for static file triage, URL inspection, QR decoding, and hash verification. It brings basic evidence and optional VirusTotal reputation into one browser interface without opening submitted links or executing submitted files.
+**[Open the live browser edition](https://threat-lens-navy.vercel.app)** · [Browser source](https://github.com/vedadityakalita/ThreatLens/tree/migration/browser) · [Local Python installation](#local-python-edition)
+
+ThreatLens is a static malware-analysis and digital-forensics toolkit for file triage, offline URL inspection, QR decoding, and hash verification. The public edition analyzes inputs on your device with no account or API key.
 
 ## When to use it
 
@@ -13,15 +15,15 @@ An unfamiliar attachment, link, or QR image can conceal details worth checking b
 | Workspace | What it does |
 | --- | --- |
 | Dashboard | Opens each tool and shows recent activity and statistics from up to 20 scan summaries stored in this browser. |
-| File Scanner | Accepts a single file by upload or drag-and-drop. Shows signatures, extension mismatches, deceptive double extensions, hashes, Shannon entropy, heuristic evidence, recommendations, filterable ASCII strings and indicators, and optional SHA-256 reputation. Exports JSON and HTML reports. |
-| URL Scanner | Parses HTTP(S) URLs offline and shows components, heuristic findings, severity, and recommendations. User information is indicated without displaying its value. |
+| File Scanner | Select or drop a file to inspect its signature, extensions, hashes, Shannon entropy, strings, indicators and matched custom rules. Export JSON or HTML, or explicitly open an external VirusTotal report by SHA-256. |
+| URL Scanner | Paste an HTTP(S) URL to see the destination, registrable domain, findings, severity and recommendations without visiting it. Credentials in user information are hidden. |
 | QR Scanner | Decodes one QR code from a still PNG, JPEG, or WebP image. Displays the payload and type, and passes HTTP(S) payloads through the same URL analyzer. Reports invalid images, missing codes, and images with multiple readable codes. |
-| Hash Lookup | Identifies MD5, SHA-1, and SHA-256 digests, calculates them from a local file, compares a digest with an expected value, and optionally retrieves VirusTotal engine counts. Unknown reputation is distinct from a report with zero detections. |
-| History and Settings | Search and filter browser-local history, delete individual summaries, or clear all history with confirmation. Settings shows whether VirusTotal is configured and explains data handling. |
+| Hash Lookup | Calculate MD5, SHA-1 and SHA-256. Enter a known digest for a case-insensitive integrity comparison. An external report can be opened for the calculated SHA-256. |
+| History and Settings | Search and filter browser-local history, delete individual summaries, or clear all history with confirmation. Settings explains storage and the external handoff. |
 
 ## Screenshots
 
-These screenshots were captured in a clean browser profile using harmless synthetic fixtures. Dashboard activity reflects only those scans.
+These screenshots use harmless synthetic fixtures. The dashboard, File, URL and QR images illustrate the shared interface.
 
 ### Dashboard
 
@@ -41,15 +43,15 @@ These screenshots were captured in a clean browser profile using harmless synthe
 
 ### Hash Lookup
 
-The VirusTotal engine counts below are **mocked for documentation**. No live reputation lookup was performed.
-
-![Hash Lookup showing a matching SHA-256 digest and mocked VirusTotal counts](docs/screenshots/hash-lookup.png)
+![Browser Hash Lookup showing a matching SHA-256 digest and the optional external report button](docs/screenshots/hash-lookup.png)
 
 ## Installation
 
 ### Static browser edition
 
-File and URL analysis, QR decoding, and hash verification run on your device. File scans and hashing accept up to 20 MiB. QR scans accept up to 8 MiB, 4096 pixels per side, and 12 megapixels. This edition requires a secure browser context, such as HTTPS or localhost. VirusTotal remains available in the local Python edition.
+File and URL analysis, QR decoding, and hash verification run on your device. File scans and hashing accept up to 20 MiB. QR scans accept up to 8 MiB, 4096 pixels per side, and 12 megapixels. Use HTTPS or localhost so the browser can access Web Crypto.
+
+After a successful file scan or hash calculation, **View on VirusTotal** opens the [VirusTotal file report](https://docs.virustotal.com/docs/most-recent-report) in a separate tab. Clicking shares the calculated SHA-256 as part of the destination URL. Files and any hash entered for comparison stay on your device. VirusTotal may have no report for a hash, and its results do not affect the ThreatLens score.
 
 Build with Python 3.12 or later. The build renders the shared interface and copies browser assets, the QR WASM reader, and licenses into `dist/`.
 
@@ -123,7 +125,7 @@ printf '\n'
 export VIRUSTOTAL_API_KEY
 ```
 
-### Run the tests
+## Run the tests
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests
@@ -133,13 +135,22 @@ export VIRUSTOTAL_API_KEY
 .venv/bin/python -m unittest discover -s tests
 ```
 
-The suite uses Flask’s test client and mocks VirusTotal. It requires no API key.
+The Python suite uses Flask’s test client and mocks VirusTotal. Run the browser tests with Node.js 22 or later and the pinned Python dependencies.
+
+```sh
+node --test tests/browser_file_analysis.test.mjs tests/browser_url_analysis.test.mjs
+python tests/browser_qr_smoke.py
+python scripts/build_browser.py
+python tests/browser_workspace_smoke.py
+```
+
+The Chromium tests use harmless synthetic fixtures. Set `CHROMIUM` to the browser executable if necessary.
 
 ## Architecture and stack
 
-Python and Flask serve a Jinja template, plain JavaScript, CSS, and local SVG assets. The analysis modules use Python’s standard library for hashing, parsing, and validation. Pillow opens supported raster images and ZXing-C++ decodes QR codes.
+**Browser edition.** A build-time Jinja step produces static HTML, CSS, JavaScript modules and local assets. Dedicated workers handle file analysis and hashing and decode QR images with the bundled ZXing WASM reader. The URL engine and the pinned Public Suffix List run locally. Vercel serves static files without a server runtime. Reports are generated in the browser.
 
-The browser sends files and QR images as multipart uploads and URLs and reputation queries as JSON to local Flask routes. Flask validates the input and calls the relevant analyzer. The browser renders the returned JSON, builds downloadable reports from file results, and stores bounded summaries in `localStorage`. Only an explicit reputation lookup sends a request to VirusTotal.
+**Local Python edition.** Flask serves the shared workspace and receives scans through loopback endpoints. Python analyzes files and URLs, Pillow validates images, and ZXing-C++ decodes QR codes. The optional local VirusTotal integration requests engine counts using a server-side key. These counts stay separate from heuristic findings.
 
 ```text
 ThreatLens/
@@ -158,25 +169,24 @@ ThreatLens/
 
 ## Security and privacy
 
-- The bundled server binds to IPv4 loopback and accepts localhost and IPv4 loopback Host headers by default. Uploaded files and images are processed in memory. File uploads are limited to 20 MiB. QR images are limited to 8 MiB, 4096 pixels per side, and 12 megapixels.
-- Scanning does not visit submitted or decoded URLs or run uploaded content. The interface renders extracted text and payloads as text rather than executable markup.
+- The public edition does not upload files or images, visit submitted or decoded URLs, or send hashes automatically. Its CSP blocks page network connections and permits local WASM compilation only in the QR worker. The optional external report opens only on an explicit action.
+- The interface and reports render submitted values as text. The separate Python edition binds to IPv4 loopback by default and processes received inputs in memory.
 - Browser history stores up to 20 summaries, which can contain filenames, timestamps, scores, and file hashes. URL summaries retain the hostname only as the identifier. QR summaries retain no image or payload. URL credentials, paths, query parameters, and fragments stay out of history.
-- An optional lookup sends a digest to the configured VirusTotal endpoint. The API key stays server-side. The client blocks redirects and handles unknown hashes, authentication failures, timeouts, and rate limits.
 - Exported reports can contain sensitive file metadata or indicators. Review them before sharing.
 
 ## Detection and scoring
 
-File analysis checks magic bytes, extensions, entropy, command and API patterns, and selected PDF names. It performs context-aware extraction of URLs, IPs, domains, and email addresses. Weak indicators contribute fewer points. For example, high entropy contributes five points when the size and format checks apply.
+File analysis checks magic bytes, extensions, entropy, command and API patterns, and selected PDF names. It extracts URLs, IPs, domains and email addresses with context checks. The engine uses custom patterns and does not run YARA. High entropy can indicate ordinary compression or encryption.
 
-URL analysis checks the parsed structure for IP or alternate numeric hosts, deep subdomains, account-related keywords, embedded URLs, Punycode and Unicode lookalikes, obfuscation, misleading user information, unusual ports, and executable or script extensions. HTTP adds three points. QR URLs reuse the URL score.
+The browser URL engine checks registrable-domain mismatches for a small built-in brand list, simple typos and Unicode lookalikes, encoding, misleading user information, IP or alternate numeric destinations, ports, subdomains, and executable downloads. HTTP and ordinary Punycode are informational. HTTPS alone says nothing about a site's legitimacy. QR URLs reuse the browser URL engine.
 
 File and URL scores sum weighted findings and cap the result at 100. **Low** is 0–29, **Medium** is 30–69, and **High** is 70–100. Scores are heuristic and do not represent probabilities. VirusTotal engine counts are reported separately and do not change the heuristic score.
 
 ## Known limitations
 
-- Static inspection cannot observe runtime behavior. Archives are inspected as raw bytes. PDF inspection does not follow object references, decompress streams, or decrypt content.
+- Static inspection cannot observe runtime behavior. Archives are inspected as raw bytes and never extracted. Unknown formats may have no signature match. Compressed, encrypted, and embedded content may be missed. PDF checks do not follow object references, decompress streams, or decrypt content.
 - Extracted strings are printable ASCII, limited to 100 entries at up to 256 characters each. Each indicator category is limited to 50 entries. Findings can miss obfuscated content or flag ordinary material.
-- URL inspection evaluates the submitted string. It cannot establish where a link ultimately redirects, what a site serves, or who controls it. Unicode checks are heuristic.
+- URL inspection evaluates the submitted string. It cannot establish where a link ultimately redirects, what a site serves, or who controls it. The suffix data is a point-in-time snapshot and the brand and lookalike checks cover a limited set.
 - QR scanning requires a readable single code in a supported still image. Non-HTTP(S) payloads are displayed without a URL risk score.
 - History is specific to this browser and origin. It is lost if browser storage is cleared. The bundled Flask development server is intended for local use.
 
@@ -186,4 +196,4 @@ Proposed work includes broader harmless fixtures for rule calibration, evaluatio
 
 ## License
 
-ThreatLens is released under the [MIT License](LICENSE).
+ThreatLens is released under the [MIT License](LICENSE). The browser build includes the [Public Suffix List under MPL 2.0](static/browser-analysis/vendor/public-suffix-list/LICENSE.txt), the [Unicode data license](static/browser-analysis/UNICODE-LICENSE.txt), and [ZXing WASM and ZXing-C++ notices](static/browser-analysis/vendor/zxing-wasm-3.1.8/README.md).

@@ -22,8 +22,19 @@ try {
         // A misleading user MIME type must have no bearing on image validation.
         const image = new Blob([bytes, ...(fixture.target_size ? [padding] : [])], { type: "text/html" });
         if (fixture.error) await expectError(analyzeQr(image), fixture.error);
-        else if (JSON.stringify(await analyzeQr(image)) !== JSON.stringify(fixture.report)) {
-            throw new Error("Browser and Python reports differ");
+        else {
+            const report = await analyzeQr(image);
+            if (report.url_analysis) {
+                const { registrable_domain, ...components } = report.url_analysis.components;
+                if (report.url_analysis.risk.score !== 30 || registrable_domain !== "fake-login.example" ||
+                    !report.url_analysis.risk.findings.some(finding => finding.id === "userinfo")) {
+                    throw new Error("Deceptive QR URL did not receive browser URL findings");
+                }
+                report.url_analysis = { components, risk: fixture.report.url_analysis.risk };
+            }
+            if (JSON.stringify(report) !== JSON.stringify(fixture.report)) {
+                throw new Error("Browser and Python decoding or parsed URL components differ");
+            }
         }
     }
 
