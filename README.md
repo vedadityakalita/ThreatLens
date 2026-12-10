@@ -2,7 +2,7 @@
 
 **See beyond the surface.**
 
-**[Open the live browser edition](https://threat-lens-navy.vercel.app)** · [Browser source](https://github.com/vedadityakalita/ThreatLens/tree/migration/browser) · [Local Python installation](#local-python-edition)
+**[Open the live browser edition](https://threat-lens-navy.vercel.app)** · [Browser source](https://github.com/vedadityakalita/ThreatLens/tree/main) · [Original Python edition](https://github.com/vedadityakalita/ThreatLens/tree/legacy/python)
 
 ThreatLens is a static malware-analysis and digital-forensics toolkit for file triage, offline URL inspection, QR decoding, and hash verification. The public edition analyzes inputs on your device with no account or API key.
 
@@ -64,6 +64,8 @@ python -m http.server --bind 127.0.0.1 --directory dist 8000
 `vercel.json` configures the static build and assigns the WebAssembly CSP permission to the QR worker alone. The local preview command serves the static files. To exercise the Vercel headers in Chromium, run `python tests/browser_workspace_smoke.py` after building, with the QR regression dependencies from `requirements.txt` installed and `CHROMIUM` set if the browser is off PATH.
 
 ### Local Python edition
+
+The original Flask application is preserved on the [`legacy/python` branch](https://github.com/vedadityakalita/ThreatLens/tree/legacy/python). This repository's default branch also supports running the Python edition locally.
 
 Use Python 3.14. Install from a checkout or extracted source archive, with the shell open at the project root. These commands require compatible wheels so dependency setup stops if the platform requires a source build.
 
