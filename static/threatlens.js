@@ -2,7 +2,10 @@
 
 const byId = (id) => document.getElementById(id);
 const workspace = byId("workspace");
+const browser = workspace.hasAttribute("data-browser");
 const hosted = workspace.dataset.hosted === "true";
+const { analyzeFile, analyzeUrl, analyzeQr, hashFile, lookupReputation, MAX_FILE_BYTES, MAX_QR_BYTES } =
+  await (browser ? import("./browser-analysis/workspace.mjs") : import("./server-analysis.mjs"));
 const fileInput = byId("file");
 const dropZone = byId("drop-zone");
 const stringSearch = byId("string-search");
@@ -33,6 +36,10 @@ function showStatus(status, error = "") {
   byId("error").hidden = !error;
   byId("spinner").hidden = !pending;
   byId("reset").disabled = !pending && !report && !error;
+  if (browser) {
+    byId("browse").disabled = Boolean(pending);
+    setText("reset", pending ? "Cancel" : "Reset");
+  }
   byId("download").disabled = byId("download-html").disabled = !report;
 }
 
@@ -172,9 +179,9 @@ function renderReport() {
   byId("pdf-limitations").hidden = !report?.pdf_limitations;
   renderStrings();
   renderIndicators();
-  byId("lookup").disabled = hosted || !report;
+  byId("lookup").disabled = browser || hosted || !report;
   byId("reputation-counts").hidden = true;
-  setText("reputation-status", hosted ? "Lookups unavailable in hosted mode." :
+  if (!browser) setText("reputation-status", hosted ? "Lookups unavailable in hosted mode." :
     report ? "Ready for a hash lookup." : "Analyze a file to enable lookup.");
 }
 
@@ -192,44 +199,32 @@ function clearAnalysis() {
 }
 
 async function analyze(files) {
-  if (!files.length) return;
+  if (!files.length || (browser && pending)) return;
   clearAnalysis();
   if (files.length !== 1) {
     showStatus("", "Select or drop exactly one file.");
     return;
   }
   const file = files[0];
-  if (file.size > Number(workspace.dataset.maxBytes)) {
-    showStatus("", "The file exceeds the " + (Number(workspace.dataset.maxBytes) / 1024 ** 2) + " MiB limit.");
+  if (file.size > MAX_FILE_BYTES) {
+    showStatus("", "The file exceeds the " + (MAX_FILE_BYTES / 1024 ** 2) + " MiB limit.");
     return;
   }
   const controller = new AbortController();
   pending = controller;
   showStatus("Analyzing " + file.name + "…");
-  const form = new FormData();
-  form.append("file", file);
   let failure = "";
   try {
-    const response = await fetch(workspace.dataset.api, {
-      method: "POST",
-      body: form,
-      signal: controller.signal,
-    });
-    const json = (response.headers.get("Content-Type") ?? "").includes("application/json")
-      ? await response.json() : null;
+    const result = await analyzeFile(file, { signal: controller.signal });
     if (pending !== controller) return;
-    if (!response.ok || json?.schema_version !== 1) {
-      failure = json?.error?.message ?? "Analysis failed (HTTP " + response.status + ").";
-    } else {
-      report = json;
-      renderReport();
-      recordScan(json);
-    }
-  } catch {
+    report = result;
+    renderReport();
+    recordScan(result);
+  } catch (error) {
     if (pending !== controller) return;
     report = null;
     renderReport();
-    failure = "Could not read the analysis response. Check that ThreatLens is running and try again.";
+    failure = error.message || "Could not complete file analysis. Try again.";
   }
   if (pending !== controller) return;
   pending = null;
@@ -239,8 +234,9 @@ async function analyze(files) {
 byId("browse").addEventListener("click", () => fileInput.click());
 fileInput.addEventListener("change", () => analyze(Array.from(fileInput.files)));
 byId("reset").addEventListener("click", () => {
+  const cancelling = browser && pending;
   clearAnalysis();
-  showStatus("Ready for a file");
+  showStatus(cancelling ? "File analysis was cancelled." : "Ready for a file");
   byId("browse").focus();
 });
 
@@ -253,8 +249,9 @@ for (const eventName of ["dragover", "drop"]) {
 dropZone.addEventListener("dragover", (event) => {
   if (!event.dataTransfer.types.includes("Files")) return;
   event.preventDefault();
-  event.dataTransfer.dropEffect = "copy";
-  dropZone.classList.add("is-dragging");
+  const available = !byId("browse").disabled;
+  event.dataTransfer.dropEffect = available ? "copy" : "none";
+  dropZone.classList.toggle("is-dragging", available);
 });
 dropZone.addEventListener("dragleave", (event) => {
   if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove("is-dragging");
@@ -313,13 +310,14 @@ function buildHtmlReport(result) {
   const charset = doc.createElement("meta");
   charset.setAttribute("charset", "utf-8");
   doc.head.prepend(charset);
-  add(doc.head, "style", `
+  // Add the trusted stylesheet to the serialized download without applying it to the workspace.
+  const stylesheet = `<style>
     body { max-width: 920px; margin: 2rem auto; padding: 0 1rem; color: #242426; font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
     h1 { border-bottom: 3px solid #d88b4d; padding-bottom: .4rem; }
     h2 { border-bottom: 1px solid #bbb; font-size: 1.2rem; }
     dt { font-weight: 600; } dd { margin: 0 0 .5rem; font-family: monospace; white-space: pre-wrap; }
     li { margin: .35rem 0; }
-  `);
+  </style>`;
   const { metadata, hashes, risk } = result;
   add(doc.body, "h1", doc.title);
   pairs("File information", [
@@ -352,7 +350,7 @@ function buildHtmlReport(result) {
   add(doc.body, "h2", "Recommendations");
   const recommendations = add(doc.body, "ul");
   for (const item of risk.recommendations) add(recommendations, "li", item);
-  return "<!doctype html>\n" + doc.documentElement.outerHTML;
+  return "<!doctype html>\n" + doc.documentElement.outerHTML.replace("</head>", stylesheet + "</head>");
 }
 
 byId("download-html").addEventListener("click", () => {
@@ -360,19 +358,14 @@ byId("download-html").addEventListener("click", () => {
 });
 
 byId("lookup").addEventListener("click", async () => {
-  if (hosted || !report || reputationRequest) return;
+  if (!lookupReputation || hosted || !report || reputationRequest) return;
   const controller = new AbortController();
   reputationRequest = controller;
   byId("lookup").disabled = true;
   byId("reputation-counts").hidden = true;
   setText("reputation-status", "Looking up SHA-256…");
   try {
-    const response = await fetch(workspace.dataset.reputation, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sha256: report.hashes.sha256 }),
-      signal: controller.signal,
-    });
+    const response = await lookupReputation({ sha256: report.hashes.sha256 }, controller.signal);
     const result = await response.json();
     if (reputationRequest !== controller) return;
     if (!response.ok) {
@@ -598,13 +591,7 @@ byId("url-form").addEventListener("submit", async (event) => {
   byId("url-feedback").dataset.state = "working";
   setText("url-status", "Analyzing URL…");
   try {
-    const response = await fetch(event.currentTarget.action, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: input.value }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error?.message ?? "URL analysis failed.");
+    const result = await analyzeUrl(input.value);
     renderUrlReport(result);
     const saved = saveScanSummary({
       kind: "url", hostname: result.components.hostname, riskScore: result.risk.score,
@@ -622,10 +609,12 @@ byId("url-form").addEventListener("submit", async (event) => {
   }
 });
 
-const qrScanner = byId("qr-scanner");
 const qrInput = byId("qr-file");
 const qrBrowse = byId("qr-browse");
 const qrDrop = byId("qr-drop-zone");
+const qrCancel = byId("qr-cancel");
+let qrRequest;
+qrCancel?.addEventListener("click", () => qrRequest?.abort());
 
 function showQrError(message) {
   byId("qr-feedback").dataset.state = "error";
@@ -641,19 +630,17 @@ async function scanQr(files) {
     showQrError("Select or drop exactly one image.");
     return;
   }
-  if (files[0].size > Number(qrScanner.dataset.maxBytes)) {
-    showQrError("The image exceeds the " + (Number(qrScanner.dataset.maxBytes) / 1024 ** 2) + " MiB limit.");
+  if (files[0].size > MAX_QR_BYTES) {
+    showQrError("The image exceeds the " + (MAX_QR_BYTES / 1024 ** 2) + " MiB limit.");
     return;
   }
   qrBrowse.disabled = true;
   byId("qr-feedback").dataset.state = "working";
   setText("qr-status", "Decoding image…");
-  const form = new FormData();
-  form.append("image", files[0]);
+  qrRequest = new AbortController();
+  if (qrCancel) qrCancel.hidden = byId("qr-spinner").hidden = false;
   try {
-    const response = await fetch(qrScanner.dataset.api, { method: "POST", body: form });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error?.message ?? "Could not decode the QR code.");
+    const result = await analyzeQr(files[0], { signal: qrRequest.signal });
     setText("qr-type", result.content_type);
     setText("qr-content", result.content);
     const risk = result.url_analysis?.risk;
@@ -667,9 +654,19 @@ async function scanQr(files) {
     setText("qr-status", saved ? "QR code decoded." :
       "QR code decoded. Could not save the summary in this browser.");
   } catch (error) {
-    showQrError(error.message || "Could not decode the QR code.");
+    if (error.name === "AbortError") {
+      byId("qr-feedback").removeAttribute("data-state");
+      setText("qr-status", error.message);
+    } else {
+      showQrError(error.message || "Could not decode the QR code.");
+    }
   } finally {
+    qrRequest = null;
     qrBrowse.disabled = false;
+    if (qrCancel) {
+      if (document.activeElement === qrCancel) qrBrowse.focus();
+      qrCancel.hidden = byId("qr-spinner").hidden = true;
+    }
   }
 }
 
@@ -698,48 +695,57 @@ function identifyHash(value) {
   return /^[a-f0-9]+$/i.test(value) ? hashAlgorithms[value.length] : undefined;
 }
 
-byId("hash-digest").addEventListener("input", (event) => {
+byId("hash-digest")?.addEventListener("input", (event) => {
   const digest = event.target.value.trim();
   setText("hash-algorithm", digest ? identifyHash(digest) ?? "Enter a valid hexadecimal hash." : "");
 });
 
-function handleHashForm(formId, statusId, resultId, run) {
-  byId(formId).addEventListener("submit", async (event) => {
+function handleHashForm(formId, statusId, resultId, run, cancel) {
+  byId(formId)?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const submit = form.querySelector("button[type=submit]");
     if (submit.disabled) return;
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    cancel?.addEventListener("click", stop);
+    if (cancel) {
+      cancel.hidden = false;
+      byId("hash-file").disabled = byId("hash-expected").readOnly = true;
+    }
     submit.disabled = true;
     const feedback = byId(statusId);
     feedback.dataset.state = "working";
     byId(resultId).hidden = true;
-    setText(statusId, "Working…");
+    setText(statusId, cancel ? "Calculating file hashes…" : "Working…");
     try {
-      setText(statusId, await run(form.action));
+      setText(statusId, await run(controller.signal));
       feedback.removeAttribute("data-state");
     } catch (error) {
-      feedback.dataset.state = "error";
+      if (error.name === "AbortError") feedback.removeAttribute("data-state");
+      else feedback.dataset.state = "error";
       setText(statusId, error.message || "Could not complete the request.");
     } finally {
       submit.disabled = false;
+      if (cancel) {
+        byId("hash-file").disabled = byId("hash-expected").readOnly = false;
+        if (document.activeElement === cancel) submit.focus();
+        cancel.hidden = true;
+        cancel.removeEventListener("click", stop);
+      }
     }
   });
 }
 
-handleHashForm("hash-file-form", "hash-file-status", "hash-values", async (endpoint) => {
+handleHashForm("hash-file-form", "hash-file-status", "hash-values", async (signal) => {
   const file = byId("hash-file").files[0];
-  const expected = byId("hash-expected").value.trim();
+  const expected = byId("hash-expected").value.trim().toLowerCase();
   if (!file) throw new Error("Select a file to hash.");
-  if (file.size > Number(workspace.dataset.maxBytes)) {
-    throw new Error("The file exceeds the " + (Number(workspace.dataset.maxBytes) / 1024 ** 2) + " MiB limit.");
+  if (file.size > MAX_FILE_BYTES) {
+    throw new Error("The file exceeds the " + (MAX_FILE_BYTES / 1024 ** 2) + " MiB limit.");
   }
   if (expected && !identifyHash(expected)) throw new Error("Enter a valid expected hash.");
-  const form = new FormData();
-  form.append("file", file);
-  if (expected) form.append("expected", expected);
-  const response = await fetch(endpoint, { method: "POST", body: form });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error?.message ?? "Could not calculate hashes.");
+  const result = await hashFile(file, { expected, signal });
   for (const [algorithm, digest] of Object.entries(result.hashes)) setText("hash-" + algorithm, digest);
   byId("hash-values").hidden = false;
   const message = !result.verification ? (hosted ? "Hashes calculated on the hosted server." : "Hashes calculated locally.") : result.verification.matches ?
@@ -747,15 +753,13 @@ handleHashForm("hash-file-form", "hash-file-status", "hash-values", async (endpo
     "The file does not match the expected " + identifyHash(expected) + " hash.";
   saveScanSummary({ kind: "hash", label: "Local file hashing", sha256: result.hashes.sha256, riskScore: null });
   return message;
-});
+}, byId("hash-cancel"));
 
-handleHashForm("hash-reputation-form", "hash-reputation-status", "hash-counts", async (endpoint) => {
+if (!hosted && lookupReputation) handleHashForm("hash-reputation-form", "hash-reputation-status", "hash-counts", async () => {
   const digest = byId("hash-digest").value.trim().toLowerCase();
   const algorithm = identifyHash(digest);
   if (!algorithm) throw new Error("Enter a valid hexadecimal MD5, SHA-1, or SHA-256 hash.");
-  const response = await fetch(endpoint, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hash: digest }),
-  });
+  const response = await lookupReputation({ hash: digest });
   const result = await response.json();
   const unknown = result.error?.code === "unknown_hash";
   if (!response.ok && !unknown) throw new Error(result.error?.message ?? "VirusTotal lookup failed.");

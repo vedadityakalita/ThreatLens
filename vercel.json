@@ -1,0 +1,39 @@
+{
+  "framework": null,
+  "installCommand": "python3 -m pip install --only-binary=:all: --target .tmp/browser-build -r requirements-browser.txt",
+  "buildCommand": "PYTHONPATH=.tmp/browser-build python3 scripts/build_browser.py",
+  "outputDirectory": "dist",
+  "headers": [
+    {
+      "source": "/:path*",
+      "headers": [
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }
+      ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }
+      ]
+    },
+    {
+      "source": "/static/browser-analysis/file-worker.mjs",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "default-src 'none'; script-src 'self'; connect-src 'none'" }
+      ]
+    },
+    {
+      "source": "/static/browser-analysis/qr-worker.mjs",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'" }
+      ]
+    }
+  ]
+}

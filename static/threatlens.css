@@ -160,10 +160,16 @@ h3 { font-size: 14px; font-weight: 650; }
 .status-line[data-state="working"] { color: var(--accent); }
 .status-line[data-state="success"] { color: var(--low); }
 .status-line[data-state="error"], #error, #url-error, #qr-error { color: var(--high); }
-#upload .status-line[data-state="working"]::before { display: none; }
-.spinner { width: 12px; height: 12px; flex: none; border: 2px solid var(--control-border); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
+#upload .status-line[data-state="working"]::before, [data-browser] #qr-feedback[data-state="working"]::before { display: none; }
+.spinner, [data-browser] #hash-file-status[data-state="working"]::before {
+  width: 12px; height: 12px; flex: none; background: transparent;
+  border: 2px solid var(--control-border); border-top-color: var(--accent);
+  border-radius: 50%; animation: spin .9s linear infinite;
+}
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner, [data-browser] #hash-file-status[data-state="working"]::before { animation: none; }
+}
 .scanner-nav { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 12px; padding: 3px 0; border-block: 1px solid var(--border); }
 .scanner-nav a { display: block; padding: 5px 3px; color: var(--muted); font-size: 13px; }
 .scanner-nav a:hover { color: var(--accent); }

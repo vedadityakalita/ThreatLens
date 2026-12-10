@@ -47,9 +47,25 @@ The VirusTotal engine counts below are **mocked for documentation**. No live rep
 
 ## Installation
 
+### Static browser edition
+
+File and URL analysis, QR decoding, and hash verification run on your device. File scans and hashing accept up to 20 MiB. QR scans accept up to 8 MiB, 4096 pixels per side, and 12 megapixels. This edition requires a secure browser context, such as HTTPS or localhost. VirusTotal remains available in the local Python edition.
+
+Build with Python 3.12 or later. The build renders the shared interface and copies browser assets, the QR WASM reader, and licenses into `dist/`.
+
+```sh
+python -m pip install --only-binary=:all: -r requirements-browser.txt
+python scripts/build_browser.py
+python -m http.server --bind 127.0.0.1 --directory dist 8000
+```
+
+`vercel.json` configures the static build and assigns the WebAssembly CSP permission to the QR worker alone. The local preview command serves the static files. To exercise the Vercel headers in Chromium, run `python tests/browser_workspace_smoke.py` after building, with the QR regression dependencies from `requirements.txt` installed and `CHROMIUM` set if the browser is off PATH.
+
+### Local Python edition
+
 Use Python 3.14. Install from a checkout or extracted source archive, with the shell open at the project root. These commands require compatible wheels so dependency setup stops if the platform requires a source build.
 
-### Windows (PowerShell)
+#### Windows (PowerShell)
 
 ```powershell
 py -3.14 -m venv .venv
@@ -57,7 +73,7 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe app.py
 ```
 
-### Linux (Bash)
+#### Linux (Bash)
 
 Ensure `python3.14` includes support for `venv` and `pip` on your distribution.
 On Debian or Ubuntu installations where `venv` reports that `ensurepip` is unavailable, install the matching distribution package (typically `python3.14-venv`) before creating the environment.

@@ -34,3 +34,4 @@ credentials/
 Thumbs.db
 threatlens-report.json
 threatlens-report.html
+/dist/
